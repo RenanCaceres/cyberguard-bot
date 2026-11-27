@@ -18,7 +18,7 @@
 <img src="https://img.shields.io/badge/Node.js-v18%2B-312E81?style=for-the-badge&logo=node.js&logoColor=white" />
 <img src="https://img.shields.io/badge/Discord.js-v14-5865F2?style=for-the-badge&logo=discord&logoColor=white" />
 <img src="https://img.shields.io/badge/PostgreSQL-14%20Tabelas-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" />
-<img src="https://img.shields.io/badge/Google%20Gemini-3.8%20Flash-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white" />
+<img src="https://img.shields.io/badge/Google%20Gemini-3.6%20Flash%20(Auto--Update)-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white" />
 <img src="https://img.shields.io/badge/Google%20Calendar-API%20v3-4285F4?style=for-the-badge&logo=googlecalendar&logoColor=white" />
 <img src="https://img.shields.io/badge/Notion-API%20Sync-000000?style=for-the-badge&logo=notion&logoColor=white" />
 
@@ -128,7 +128,7 @@ Projetado para operar de ponta a ponta no servidor do Discord, o bot unifica a g
 ### 🎙️ 5. Atas de Reunião com Inteligência Artificial (Gemini)
 - **Gravação por Falante Individual e Controle de Acesso (`/reuniao iniciar`, `/reuniao finalizar`)**: Restrito à Liderança, RH, Presidência e Administradores. Captura streams Opus individuais por participante em chamadas de voz (corte após 1s de silêncio e filtro mínimo de 0,3s contra ruídos).
 - **Aviso Ativo e Direito de Oposição / Opt-out (LGPD)**: Ao iniciar a gravação (ou quando um membro ingressa na call em andamento), o bot publica um alerta no chat do canal de voz com o botão **`🔇 Não gravar minha voz (Opt-out)`**, permitindo que qualquer participante desative imediatamente a captura da própria voz na sessão.
-- **Otimização de Áudio e Transcrição via Gemini 3.8 Flash**: Downsampling automático de 48kHz Estéreo para **16kHz Mono 16-bit**, concatenação em lotes com espaçamento de 500ms de silêncio, retentativas automáticas com backoff exponencial contra limites de taxa e síntese estruturada (Resumo, Decisões, Itens de ação e Pontos discutidos), com fallback dinâmico entre modelos (`gemini-3.8-flash` -> `gemini-3.5-flash`).
+- **Otimização de Áudio e Transcrição via Gemini 3.6 Flash (Auto-Update)**: Downsampling automático de 48kHz Estéreo para **16kHz Mono 16-bit**, concatenação em lotes com espaçamento de 500ms de silêncio, retentativas automáticas com backoff exponencial, fallback dinâmico (`gemini-3.6-flash` -> `gemini-3.5-flash` -> `gemini-3.5-flash-lite`) e **auto-atualização de versão** (`src/geminiService.js` + `scripts/atualizar-gemini.js`): se o modelo configurado retornar erro de versão indisponível (`404`/descontinuado) ou indisponibilidade persistente, o bot descobre automaticamente o melhor modelo compatível (texto + áudio), atualiza o `.env` e reinicia o PM2 (`--update-env`) de forma segura.
 - **Retenção Inteligente de Backups e Reprocessamento (`/reuniao historico`, `/reuniao reprocessar`)**: Caso a cota diária da API seja atingida, os áudios e o `manifest.json` são preservados por **7 dias** (com limpeza diária automática às `04:00`), permitindo reprocessar e atualizar a ata em PDF assim que a cota normalizar.
 
 ---
@@ -165,7 +165,7 @@ Projetado para operar de ponta a ponta no servidor do Discord, o bot unifica a g
 - **Atendimento e Orientação Inteligente por DM**: Detecção ativa de pedidos de auxílio via mensagem direta (digitando `ajuda`, `suporte`, `duvida` ou mencionando o bot). Se o membro estiver aguardando assinatura ou em qualquer etapa e enviar texto livre, o bot oferece orientações claras sobre como proceder e disponibiliza o botão interativo `🆘 Abrir Chamado de Suporte`.
 - **Suporte a Mensagens Encaminhadas (`HasSnapshot`)**: Extração e processamento transparente de arquivos ou comprovantes encaminhados via Discord (`messageSnapshots`), tanto no envio do Termo de Voluntariado quanto na anexação de prints de erro.
 - **Painel de Atendimento Permanente (`/painel-duvidas`)**: Interface fixa no canal `#dúvidas` com opções para download de manuais em PDF, tira-dúvidas inteligente com Inteligência Artificial e envio de chamados formais para a coordenação.
-- **Tira-Dúvidas com IA Gemini 3.8 Flash**: Respostas em segundos treinadas com todas as regras do CyberGuard, prazos regimentais, cargas horárias (4h/8h/10h) e conformidade LGPD.
+- **Tira-Dúvidas com IA Gemini 3.6 Flash (Auto-Update)**: Respostas em segundos treinadas com todas as regras do CyberGuard, prazos regimentais, cargas horárias (4h/8h/10h) e conformidade LGPD, com troca e atualização automática de versão via `npm run gemini:atualizar` / `src/geminiService.js`.
 - **Abertura de Chamados com Protocolo (#DUVIDA-XXXX)**: Formulário interativo para envio de dúvidas diretamente para a liderança. O bot salva a solicitação em `duvidas_suporte` e dispara e-mail com protocolo para `EMAIL_SUPORTE_ADMIN`. Quando a coordenação responde, o integrante recebe a devolutiva diretamente na sua DM do Discord.
 - **Central de Manuais Interativa (`/documentacao`)**: Navegação interativa com download de todos os manuais operacionais em PDF ilustrados com fluxogramas visuais gerados via `@napi-rs/canvas`.
 
@@ -221,7 +221,7 @@ flowchart TD
         Notion[(Notion API - Tarefas & Membros)]
         Sheets[(Google Sheets API - 3 Abas)]
         Drive[(Google Drive API - Armazenamento de PDFs)]
-        Gemini[(Google Gemini 3.8 Flash)]
+        Gemini[(Google Gemini 3.6 Flash)]
         Calendar[(Google Calendar API v3)]
         SMTP[(Serviço de E-mail SMTP)]
         IMAP[(Servidor IMAP / Leitura)]
@@ -279,7 +279,7 @@ flowchart TD
 | **Runtime & Base** | `Node.js (v18+)` | Ambiente de execução assíncrono |
 | **Discord Engine** | `discord.js (v14)`, `@discordjs/voice`, `prism-media` | Gateway de eventos, componentes interativos, modais e captura Opus |
 | **Banco de Dados** | `PostgreSQL` & `pg` | Persistência relacional de 14 tabelas com índices parciais únicos |
-| **Inteligência Artificial** | `@google/generative-ai` | Transcrição em lotes e assistente de dúvidas com Gemini 3.8 Flash |
+| **Inteligência Artificial** | `@google/generative-ai` | Transcrição em lotes e assistente de dúvidas com Gemini 3.6 Flash (descoberta e auto-atualização de versão) |
 | **Integração em Nuvem** | `google-spreadsheet`, `google-auth-library`, `Notion API`, `Google Calendar API` | Sincronização com Google Sheets (3 abas), Drive API, Notion e Google Calendar v3 |
 | **Processamento de Docs** | `docxtemplater`, `pizzip`, `pdf-lib`, `pdfjs-dist` | Automação de DOCX/PDF, injeção de AcroForms e validação de objetos `/Sig` |
 | **Renderização Gráfica** | `@napi-rs/canvas` | Criação server-side de rankings, organogramas, catálogos e cartões |
@@ -305,7 +305,7 @@ flowchart TD
 | `/meus-dados atualizar` | Qualquer Membro | Permite retificar dados de contato, endereço, curso e período via Modal interativo |
 | `/meus-dados privacidade` | Qualquer Membro | Exibe o Termo de Ciência LGPD e permite enviar solicitações formais de privacidade ao RH |
 | `/reuniao iniciar` | Liderança, RH & Admin | Inicia a gravação de áudio individualizada por participante na sala de voz com botão de Opt-out |
-| `/reuniao finalizar` | Liderança, RH & Admin | Encerra a gravação, transcreve em lotes via Gemini AI (3.8 Flash) e gera a Ata formal em PDF |
+| `/reuniao finalizar` | Liderança, RH & Admin | Encerra a gravação, transcreve em lotes via Gemini AI (3.6 Flash com auto-update) e gera a Ata formal em PDF |
 | `/reuniao historico` | Qualquer Membro | Lista as últimas atas de reunião registradas no servidor (1 a 25 registros) |
 | `/reuniao reprocessar` | Liderança, RH & Admin | Reprocessa o backup de áudio de uma ata (retido por 7 dias) em caso de falha de cota |
 | `/painel-avisos` | Líderes, RH & Admin | Publica ou atualiza o painel de Avisos e Agendamento de Eventos (Google Calendar) |
@@ -356,7 +356,10 @@ flowchart TD
 | `NOTION_DATA_SOURCE_ID` | `00000...` | ID do Data Source de tarefas no Notion (API `2025-09-03`) |
 | `NOTION_MEMBROS_DB_ID` | `00000...` | ID do Database histórico de membros no Notion (`Ativo` / `Inativo` / `Aguardando Assinatura` / `Expulso`) |
 | `GEMINI_API_KEY` | `AIza...` | Chave de API do Google Gemini para transcrição de atas e tira-dúvidas |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | Modelo padrão do Google Gemini (com fallback para `gemini-3.5-flash`) |
+| `GEMINI_MODEL` | `gemini-3.6-flash` | Modelo padrão do Google Gemini (atualizado automaticamente por `scripts/atualizar-gemini.js` em caso de descontinuação) |
+| `GEMINI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash,...` | Lista ordenada de modelos fallback para resiliência automática |
+| `GEMINI_AUTO_RESTART_PM2` | `true` | Ativa reinício seguro automático do PM2 (`--update-env`) após troca automática de modelo |
+| `CRON_GEMINI_CHECK` | `0 4 * * *` | Cron diário de verificação proativa da disponibilidade do modelo Gemini |
 | `CANAL_ADVERTENCIAS_ID` | `154...` | Canal restrito onde ocorrem as notificações e deliberações disciplinares |
 | `AUTORES_ADVERTENCIA_IDS`| `3717...,7366...` | IDs dos líderes autorizados a emitir e julgar advertências |
 | `CANAL_AVISOS_ID` | `156...` | ID do canal oficial de avisos onde o painel de comunicados é publicado |
@@ -388,7 +391,7 @@ A pasta `docs/manuais/` (e `docs/`) conta com a documentação técnica completa
 - 📗 **`Manual_Lider_RH_Ponto.pdf`**: Manual administrativo de ajuste de ponto pelo RH, importação de horas, painel de resumo de líderes e auditoria nas 3 abas da planilha.
 - 📙 **`Manual_Lider_Advertencias_Atualizado.pdf`**: Procedimentos operacionais para abertura de advertências, fila automática, reincidência e votação de expulsão.
 - 📝 **`Manual_Membro_Onboarding_GovBr.pdf`**: Guia passo a passo do voluntário para as 13 etapas na DM, consentimento LGPD, assinatura digital no portal Gov.br (ICP-Brasil) e critérios de validação.
-- 🎙️ **`Manual_Lider_Reunioes_IA.pdf`**: Manual de gravação de reuniões por voz, garantia de Opt-out LGPD, transcrição em lote com Google Gemini 3.8 Flash e geração de atas em PDF.
+- 🎙️ **`Manual_Lider_Reunioes_IA.pdf`**: Manual de gravação de reuniões por voz, garantia de Opt-out LGPD, transcrição em lote com Google Gemini 3.6 Flash (auto-atualização de modelo) e geração de atas em PDF.
 - 🔒 **`Manual_Membro_LGPD_MeusDados.pdf`**: Manual de exercício dos direitos do titular de dados (Art. 18 LGPD), mensagens efêmeras, retificação cadastral e auditoria.
 - 📢 **`Manual_Lider_Avisos_Google_Calendar.pdf`**: Guia operacional para líderes emitirem comunicados restritos por setor em tópicos privados e agendarem reuniões sincronizadas com o Google Calendar (API v3 & RFC 5545).
 - 📬 **`Manual_Membro_Avisos_Google_Calendar.pdf`**: Manual do integrante sobre tópicos privados de avisos, notificações na DM/e-mail, convites de reuniões no Google Calendar e consulta em `Meus Avisos`.

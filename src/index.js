@@ -27,6 +27,7 @@ const encurtarCommand = require('../commands/encurtar/encurtarCommand');
 const suporteDuvidas = require('./suporteDuvidas');
 const avisos = require('./avisos');
 const encurtador = require('./encurtador');
+const geminiService = require('./geminiService');
 const { iniciarLimpezaBackups } = require('../commands/reuniao/limpezaBackup');
 const { handleAdvertenciaInteraction, iniciarCronAdvertencias } = require('./advertencias');
 const { iniciarCronDeclaracoes } = require('./declaracaoEmail');
@@ -62,6 +63,8 @@ client.once('ready', async () => {
   iniciarCronAdvertencias(client);
   iniciarCronDeclaracoes(client);
   iniciarLimpezaBackups();
+  geminiService.registrarVerificadorOcupado(reuniaoCommand.temGravacaoAtiva);
+  geminiService.iniciarMonitoramentoGemini();
   suporteDuvidas.garantirPainelDuvidas(client).catch((e) => console.error('[suporte] Erro no painel de dúvidas:', e));
   avisos.garantirPainelAvisos(client).catch((e) => console.error('[avisos] Erro no painel de avisos:', e));
   ponto.init(client)

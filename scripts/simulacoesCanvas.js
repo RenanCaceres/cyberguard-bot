@@ -567,7 +567,7 @@ function simularModuloReuniao() {
 
   desenharEmbed(ctx, 64, 150, 480, 160, {
     corBorda: DISCORD.laranja,
-    autor: 'Gravação de Áudio Opus • Inteligência Artificial Gemini 2.5 Flash',
+    autor: 'Gravação de Áudio Opus • Inteligência Artificial Gemini 3.6 Flash',
     titulo: '🎙️ Gravação de Reunião em Andamento',
     campos: [
       { titulo: 'Canal Monitorado', valor: '🔊 Reunião Geral de Planejamento' },
@@ -601,7 +601,7 @@ function simularModuloReuniao() {
   ctx.font = `12px ${FONTE}`;
   ctx.fillStyle = DISCORD.txtTexto;
   ctx.fillText('• Áudios em 16kHz Mono concatenados em lote', mx + 16, my + 78);
-  ctx.fillText('• Transcrição via Gemini 2.5 Flash com retry', mx + 16, my + 98);
+  ctx.fillText('• Transcrição via Gemini 3.6 Flash (auto-update)', mx + 16, my + 98);
   ctx.fillText('• Estruturação de Resumo, Decisões e Tarefas', mx + 16, my + 118);
 
   ctx.fillStyle = '#1e1f22';
@@ -719,7 +719,7 @@ function simularModuloCompleta() {
     autor: 'CyberGuard UTFPR • Arquitetura & Governança Integrada',
     titulo: '📘 Documentação Técnica e Operacional Completa',
     campos: [
-      { titulo: 'Stack Integrada', valor: 'Discord.js v14 • Node.js v18+ • PostgreSQL (12 tabelas) • Gemini 2.5 Flash' },
+      { titulo: 'Stack Integrada', valor: 'Discord.js v14 • Node.js v18+ • PostgreSQL (14 tabelas) • Gemini 3.6 Flash' },
       { titulo: 'Módulos Documentados', valor: 'Ponto v2 | Termos Gov.br | Declarações | Advertências | Atas IA | LGPD' },
       { titulo: 'Segurança & Criptografia', valor: 'AES-256-GCM em repouso | Verificação /Sig ICP-Brasil | LGPD-Guard' },
       { titulo: 'Integrações em Nuvem', valor: 'Notion API (Tarefas/Membros) | Google Sheets (3 abas) | Google Drive' },
@@ -932,7 +932,7 @@ function simularModuloSuporteIA() {
 
   ctx.font = `11px ${FONTE}`;
   ctx.fillStyle = DISCORD.txtMuted;
-  ctx.fillText('Limite de 1.000 caracteres • Inteligência Gemini 3.8-Flash', mx1 + 18, my1 + 225);
+  ctx.fillText('Limite de 1.000 caracteres • Inteligência Gemini 3.6 Flash', mx1 + 18, my1 + 225);
 
   // Botões do Modal
   ctx.fillStyle = DISCORD.cinzaBtn;
@@ -980,7 +980,7 @@ function simularModuloSuporteIA() {
   desenharEmbed(ctx, mx2 + 20, my2 + 32, 420, 360, {
     corBorda: DISCORD.azulCyber,
     autor: 'CyberGuard Assist • Suporte com IA',
-    titulo: '🤖 Resposta da IA (Gemini 3.8-Flash)',
+    titulo: '🤖 Resposta da IA (Gemini 3.6 Flash)',
     campos: [
       {
         titulo: 'Sua Pergunta:',

@@ -12,7 +12,9 @@
     "docs:guard": "node scripts/doc-flow-guardian.js --check",
     "docs:status": "node scripts/doc-flow-guardian.js --status",
     "docs:tutorial": "node scripts/doc-flow-guardian.js --tutorial",
-    "docs:pdf": "node scripts/doc-flow-guardian.js --pdf"
+    "docs:pdf": "node scripts/doc-flow-guardian.js --pdf",
+    "gemini:check": "node scripts/atualizar-gemini.js --check",
+    "gemini:atualizar": "node scripts/atualizar-gemini.js"
   },
   "dependencies": {
     "@discordjs/voice": "^0.19.2",

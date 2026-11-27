@@ -23,12 +23,12 @@ async function gerarManualReunioesIA() {
   doc.cabecalhoDocumento(
     'Guia da Liderança • Inteligência Artificial & Atas',
     'Manual Operacional: Atas de Reunião com IA',
-    'Como gravar reuniões por voz, garantir o direito de Opt-out (LGPD), transcrever com Google Gemini 2.5 Flash e emitir atas formais em PDF.'
+    'Como gravar reuniões por voz, garantir o direito de Opt-out (LGPD), transcrever com Google Gemini 3.6 Flash (com auto-atualização de modelo) e emitir atas formais em PDF.'
   );
 
   doc.secao('1', 'Propósito e Arquitetura do Módulo de Reuniões');
   doc.paragrafo(
-    'O módulo de Atas de Reunião do CyberGuard automatiza o registro histórico e as deliberações de equipe. Através da captura de streams de áudio individuais dos participantes conectados ao canal de voz, o sistema processa as falas em segundo plano, submete o conteúdo ao Google Gemini 2.5 Flash com prompt institucional especializado e gera uma ata formal em formato PDF distribuída aos membros.'
+    'O módulo de Atas de Reunião do CyberGuard automatiza o registro histórico e as deliberações de equipe. Através da captura de streams de áudio individuais dos participantes conectados ao canal de voz, o sistema processa as falas em segundo plano, submete o conteúdo ao Google Gemini 3.6 Flash (com fallback e atualização automática via scripts/atualizar-gemini.js) e gera uma ata formal em formato PDF distribuída aos membros.'
   );
   doc.alerta(
     'Quem Possui Autorização de Execução',

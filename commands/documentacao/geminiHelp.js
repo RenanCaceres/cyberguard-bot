@@ -1,16 +1,9 @@
 'use strict';
 
-const { GoogleGenerativeAI } = require('@google/generative-ai');
-
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const MODELOS_CANDIDATOS = Array.from(
-  new Set([GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash'].filter(Boolean))
-);
-let genAI = null;
-
-if (process.env.GEMINI_API_KEY) {
-  genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-}
+const {
+  getGenAI,
+  executarComModeloGemini,
+} = require('../../src/geminiService');
 
 const SYSTEM_INSTRUCTION_DOCUMENTACAO = `
 Você é o Assistente Virtual Oficial do CyberGuard Bot (UTFPR - Câmpus Cornélio Procópio).
@@ -60,7 +53,7 @@ Sua missão é responder dúvidas dos membros, voluntários, líderes e equipe d
 - **ATAS DE REUNIÃO COM IA GEMINI (/reuniao)**:
   - \`/reuniao iniciar\` e \`/reuniao finalizar\` (restrito a Líderes, RH e Admin).
   - LGPD: botão "Não gravar minha voz (Opt-out)" disponível no chat de voz.
-  - Gravação individual por falante em Opus, downsampling para 16kHz Mono, transcrição em lotes com Gemini 2.5 Flash, geração da ata em PDF com Resumo, Decisões e Tarefas.
+  - Gravação individual por falante em Opus, downsampling para 16kHz Mono, transcrição em lotes com Gemini Flash (com atualização automática de versão), geração da ata em PDF com Resumo, Decisões e Tarefas.
   - Backups de áudio retidos por 7 dias (\`/reuniao historico\`, \`/reuniao reprocessar\`).
 
 - **PORTAL LGPD & MEUS DADOS (/meus-dados)**:
@@ -84,7 +77,7 @@ Sua missão é responder dúvidas dos membros, voluntários, líderes e equipe d
 `.trim();
 
 async function responderDuvidaComGemini(pergunta, { modulo = null, nomeUsuario = 'Membro' } = {}) {
-  if (!genAI) {
+  if (!getGenAI()) {
     return (
       '⚠️ **Assistente de IA indisponível:** A chave `GEMINI_API_KEY` não está configurada neste ambiente. ' +
       'Consulte a documentação em PDF anexada ou contate a liderança/RH.'
@@ -103,38 +96,30 @@ Pergunta do usuário:
 Por favor, responda de forma prestativa, precisa e baseada nas regras oficiais do CyberGuard Bot.
 `.trim();
 
-  let ultimoErro = null;
-  for (const modeloNome of MODELOS_CANDIDATOS) {
-    try {
-      const model = genAI.getGenerativeModel({
-        model: modeloNome,
-        systemInstruction: SYSTEM_INSTRUCTION_DOCUMENTACAO,
-      });
-
-      const result = await model.generateContent(promptFinal);
-      const resposta = result.response.text().trim();
-
-      if (resposta) {
+  try {
+    const { resultado } = await executarComModeloGemini(
+      async (genAI, modeloNome) => {
+        const model = genAI.getGenerativeModel({
+          model: modeloNome,
+          systemInstruction: SYSTEM_INSTRUCTION_DOCUMENTACAO,
+        });
+        const result = await model.generateContent(promptFinal);
+        const resposta = result.response.text().trim();
+        if (!resposta) {
+          throw new Error(`Resposta vazia retornada pelo modelo ${modeloNome}.`);
+        }
         return resposta;
+      },
+      {
+        contexto: 'documentacao-gemini',
+        exigirAudio: false,
+        tentativasPorModelo: 1,
+        reiniciarPm2: true,
       }
-    } catch (err) {
-      ultimoErro = err;
-      console.warn(`[documentacao-gemini] Erro no modelo ${modeloNome}:`, err.message);
-      // Se for sobrecarga (503), não encontrado (404) ou limite (429), tenta o próximo modelo
-      if (
-        err.message &&
-        (err.message.includes('503') ||
-          err.message.includes('404') ||
-          err.message.includes('429') ||
-          err.message.includes('RESOURCE_EXHAUSTED'))
-      ) {
-        continue;
-      }
-      break;
-    }
-  }
+    );
 
-  if (ultimoErro) {
+    return resultado;
+  } catch (ultimoErro) {
     console.error('[documentacao-gemini] Falha em todos os modelos candidatos:', ultimoErro.message);
     if (ultimoErro.message && (ultimoErro.message.includes('429') || ultimoErro.message.includes('RESOURCE_EXHAUSTED'))) {
       return (

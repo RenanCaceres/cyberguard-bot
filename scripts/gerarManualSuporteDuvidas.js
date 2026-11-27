@@ -33,7 +33,7 @@ async function gerarManualCentralSuporteDuvidas() {
   doc.cabecalhoDocumento(
     'Guia do Integrante • Suporte e Atendimento',
     'Manual do Membro: Central de Apoio, Manuais e Dúvidas com IA',
-    'Conheça a Central de Dúvidas (#dúvidas): como consultar regras e manuais em PDF, tirar dúvidas em tempo real com a Inteligência Artificial (Gemini 3.8-Flash) e enviar chamados com protocolo direto para a Liderança com resposta na sua DM do Discord.'
+    'Conheça a Central de Dúvidas (#dúvidas): como consultar regras e manuais em PDF, tirar dúvidas em tempo real com a Inteligência Artificial (Gemini 3.6 Flash com auto-atualização) e enviar chamados com protocolo direto para a Liderança com resposta na sua DM do Discord.'
   );
 
   // 2. Seção 1: O que é a Central de Apoio
@@ -111,10 +111,10 @@ async function gerarManualCentralSuporteDuvidas() {
     'sucesso'
   );
 
-  // 5. Seção 4: Tira-Dúvidas com Inteligência Artificial (Gemini 3.8-Flash)
+  // 5. Seção 4: Tira-Dúvidas com Inteligência Artificial (Gemini 3.6 Flash)
   doc.secao('4', 'Tira-Dúvidas Instantâneo com Inteligência Artificial');
   doc.paragrafo(
-    'O CyberGuard Bot integra o modelo de linguagem Gemini 3.8-Flash do Google, alimentado com uma base de conhecimento detalhada contendo todas as diretrizes institucionais do projeto, regimentos da UTFPR e normas da LGPD.'
+    'O CyberGuard Bot integra o modelo de linguagem Gemini 3.6 Flash do Google (com detecção e atualização automática de versão), alimentado com uma base de conhecimento detalhada contendo todas as diretrizes institucionais do projeto, regimentos da UTFPR e normas da LGPD.'
   );
 
   doc.subsecao('Como Utilizar o Assistente IA:');

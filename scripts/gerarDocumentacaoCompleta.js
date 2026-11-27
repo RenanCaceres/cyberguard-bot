@@ -35,7 +35,7 @@ async function gerarDocumentacaoCompleta() {
   // =========================================================================
   doc.secao('1', 'Visão Geral, Arquitetura e Ciclo de Inicialização');
   doc.paragrafo(
-    'O CyberGuard Bot é a plataforma central de governança, conformidade jurídica e automação operacional do projeto de extensão CyberGuard (UTFPR - Câmpus Cornélio Procópio). Desenvolvido em Node.js (v18+) sobre Discord.js v14 e PostgreSQL, o sistema integra geração e validação criptográfica de documentos PDF (ICP-Brasil / Gov.br), ponto eletrônico híbrido (manual e por voz), metas semanais, sincronização em nuvem (Notion API, Google Sheets API e Google Calendar API v3), gestão disciplinar com contraditório, central de avisos multicanal e transcrição de atas com Inteligência Artificial (Google Gemini 3.8 Flash).'
+    'O CyberGuard Bot é a plataforma central de governança, conformidade jurídica e automação operacional do projeto de extensão CyberGuard (UTFPR - Câmpus Cornélio Procópio). Desenvolvido em Node.js (v18+) sobre Discord.js v14 e PostgreSQL, o sistema integra geração e validação criptográfica de documentos PDF (ICP-Brasil / Gov.br), ponto eletrônico híbrido (manual e por voz), metas semanais, sincronização em nuvem (Notion API, Google Sheets API e Google Calendar API v3), gestão disciplinar com contraditório, central de avisos multicanal e transcrição de atas com Inteligência Artificial (Google Gemini 3.6 Flash com auto-atualização).'
   );
 
   doc.subsecao('1.1. Stack Tecnológica e Módulos Core');
@@ -51,7 +51,7 @@ async function gerarDocumentacaoCompleta() {
       ['Documentos & AcroForm', 'docxtemplater, pizzip, pdf-lib, pdfjs-dist, LibreOffice', 'Preenchimento de templates .docx, conversão headless para .pdf, injeção de AcroForm e leitura de assinaturas /Sig.'],
       ['Mensageria E-mail', 'nodemailer (SMTP) & imapflow (IMAP)', 'Envio de termos e declarações para assinatura e leitura autônoma de respostas na INBOX.'],
       ['Integrações Cloud', 'Notion API, Google Sheets v4 e Google Calendar API v3', 'Gestão de tarefas/membros no Notion, planilhas de horas e agendamento de eventos RFC 5545.'],
-      ['Inteligência Artificial', '@google/generative-ai (Gemini 3.8 Flash)', 'Transcrição em lotes de áudio 16kHz Mono, síntese de atas e assistente inteligente de dúvidas.'],
+      ['Inteligência Artificial', '@google/generative-ai (Gemini 3.6 Flash)', 'Transcrição em lotes de áudio 16kHz Mono, síntese de atas, tira-dúvidas e auto-atualização de versão (src/geminiService.js).'],
       ['Motor Gráfico 2D', '@napi-rs/canvas', 'Renderização server-side do Organograma (2400px), Pódio de Ranking Semanal, Catálogo de Membros e Cartões.'],
     ]
   );
@@ -293,7 +293,7 @@ async function gerarDocumentacaoCompleta() {
   // =========================================================================
   doc.secao('7', 'Módulo de Atas de Reunião com Inteligência Artificial (Gemini)');
   doc.paragrafo(
-    'O módulo de Reuniões (commands/reuniao/*) grava chamadas de voz por falante individual, realiza downsampling de áudio, transcreve em lotes via Google Gemini 3.8 Flash (gemini-3.8-flash com fallback) e gera atas formais em PDF.'
+    'O módulo de Reuniões (commands/reuniao/*) grava chamadas de voz por falante individual, realiza downsampling de áudio, transcreve em lotes via Google Gemini 3.6 Flash (src/geminiService.js com fallback e atualização automática de versão) e gera atas formais em PDF.'
   );
 
   doc.subsecao('7.1. Comandos, Captura Opus por Falante e Filtro de Ruído (recorder.js)');
@@ -305,7 +305,7 @@ async function gerarDocumentacaoCompleta() {
   doc.subsecao('7.2. Downsampling 16kHz Mono, Batching, Retries e Retenção de Backup');
   doc.listaItem('Downsampling (audioBatch.js): converte cada WAV de 48kHz Estéreo 16-bit para 16kHz Mono 16-bit (fator de decimação 3 com média aritmética dos canais L/R e clamp em [-32768, 32767]).');
   doc.listaItem('Agrupamento em Lotes: divide as falas visando LOTES_ALVO = 12 requisições (mínimo de 3 áudios por lote), concatenando os WAVs separados por 500 ms de silêncio (16.000 bytes de zeros) e aguardando 4.000 ms entre lotes.');
-  doc.listaItem('Política de Retry e Cota Diária (gemini.js): realiza até 5 tentativas com backoff exponencial para rate limits ou 503. Se detectar cota diária esgotada, aborta os retries e salva o manifest.');
+  doc.listaItem('Política de Retry, Auto-Atualização e Cota Diária (src/geminiService.js & scripts/atualizar-gemini.js): realiza retries com backoff exponencial, alterna entre modelos fallback e, ao detectar erro de versão indisponível (404/descontinuado), descobre automaticamente a melhor versão compatível (texto + áudio), atualiza o .env e agenda reinício seguro no PM2.');
   doc.listaItem('Geração do PDF e Retenção de Áudio (pdfGenerator.js & limpezaBackup.js): gera a ata estruturada (Resumo, Decisões, Itens de ação e Pontos discutidos). Se houver falha de cota, preserva os áudios por 7 dias para reprocessamento, com faxina automática diária às 04:00.');
 
   // =========================================================================
@@ -314,7 +314,7 @@ async function gerarDocumentacaoCompleta() {
   doc.novaPagina();
   doc.secao('8', 'Central de Apoio & Dúvidas dos Membros com IA (Gemini)');
   doc.paragrafo(
-    'A Central de Apoio & Dúvidas (src/suporteDuvidas.js, commands/documentacao/* e commands/painel-duvidas/*) unifica o acesso permanente aos manuais do projeto, tira-dúvidas inteligente com Google Gemini 3.8 Flash e abertura de chamados formais para a liderança via e-mail e Discord.'
+    'A Central de Apoio & Dúvidas (src/suporteDuvidas.js, commands/documentacao/* e commands/painel-duvidas/*) unifica o acesso permanente aos manuais do projeto, tira-dúvidas inteligente com Google Gemini 3.6 Flash (com auto-atualização) e abertura de chamados formais para a liderança via e-mail e Discord.'
   );
 
   const simSuporte = simularModuloSuportePainel();
@@ -324,9 +324,9 @@ async function gerarDocumentacaoCompleta() {
   doc.listaItem('Painel Fixo Interativo: publicado via /painel-duvidas pelo Administrador, contendo 3 opções: "📜 Regras e Manuais (PDF)", "🤖 Tirar Dúvida com a IA (Gemini)" e "👤 Tirar Dúvidas Comigo (Liderança)".');
   doc.listaItem('Download Instantâneo em Mensagem Efêmera: a consulta a manuais e regras pelo menu seletor (/documentacao) entrega os PDFs e simulações gráficas em resposta 100% efêmera, preservando a discrição do integrante.');
 
-  doc.subsecao('8.2. Assistente Inteligente com IA (gemini-3.8-flash)');
+  doc.subsecao('8.2. Assistente Inteligente com IA (gemini-3.6-flash + Auto-Update)');
   doc.listaItem('Contexto Regimental Especializado: o prompt do assistente integra todas as regras do CyberGuard, cargas horárias (4h/8h/10h), prazos disciplinares (7 e 90 dias), comandos slash, LGPD e rotinas do ponto eletrônico.');
-  doc.listaItem('Respostas Assertivas e Privadas: o membro digita sua dúvida em modal interativo e recebe a resposta imediata na tela, com fallback automático entre modelos (gemini-3.8-flash -> gemini-3.5-flash).');
+  doc.listaItem('Respostas Assertivas e Auto-Healing: o membro digita sua dúvida em modal interativo e recebe a resposta imediata na tela, com fallback automático e descoberta de nova versão via scripts/atualizar-gemini.js caso um modelo deixe de ficar disponível.');
 
   doc.subsecao('8.3. Chamados para a Liderança (Protocolos #DUVIDA-XXXX) e Entrega na DM');
   doc.listaItem('Abertura Formal: caso a IA não seja suficiente, o membro envia sua dúvida para a coordenação. O sistema gera um protocolo exclusivo (#DUVIDA-XXXX) e armazena o chamado na tabela duvidas_suporte.');
@@ -458,7 +458,7 @@ async function gerarDocumentacaoCompleta() {
       ['/advertencias [membro]', 'AUTORES_ADVERTENCIA_IDS', 'Consulta histórico disciplinar completo do servidor ou de um membro (incluindo fila).'],
       ['/minhas-advertencias', 'Qualquer Membro', 'Exibe histórico privado das próprias advertências (ocultando itens ainda "na_fila").'],
       ['/meus-dados ...', 'Qualquer Membro', 'Consulta efêmera de dados pessoais, retificação cadastral e solicitação formal de privacidade (LGPD).'],
-      ['/reuniao ...', 'Liderança, RH & Admin', 'Grava áudio por falante, transcreve em lotes com Gemini 3.8 Flash e gera ata em PDF.'],
+      ['/reuniao ...', 'Liderança, RH & Admin', 'Grava áudio por falante, transcreve em lotes com Gemini 3.6 Flash (auto-update) e gera ata em PDF.'],
       ['/painel-avisos [canal]', 'Líderes, RH & Admin', 'Publica painel de comunicados restritos por setor e agendamento de reuniões no Google Calendar.'],
       ['/painel-duvidas', 'Administrator (Guild)', 'Publica o painel interativo fixo de atendimento, regras regimentais e tira-dúvidas no canal #dúvidas.'],
       ['/documentacao', 'Qualquer Membro', 'Abre a central interativa de manuais operacionais em PDF, simulações visuais e assistente de dúvidas com IA.'],
@@ -481,7 +481,8 @@ async function gerarDocumentacaoCompleta() {
       ['GOOGLE_CALENDAR_ID', 'primary ou email', 'ID da agenda institucional no Google Calendar para criação de eventos.'],
       ['CANAL_DUVIDAS_ID', '156... (Snowflake)', 'ID do canal oficial de atendimento e dúvidas fixadas.'],
       ['EMAIL_SUPORTE_ADMIN', 'exemplo@alunos.utfpr.edu.br', 'E-mail da coordenação para encaminhamento de protocolos #DUVIDA-XXXX.'],
-      ['GEMINI_MODEL', 'gemini-3.8-flash', 'Modelo de inteligência artificial utilizado para transcrição e tira-dúvidas.'],
+      ['GEMINI_MODEL', 'gemini-3.6-flash', 'Modelo de inteligência artificial padrão (atualizado automaticamente em caso de indisponibilidade).'],
+      ['GEMINI_FALLBACK_MODELS', 'gemini-3.6-flash,...', 'Lista ordenada de modelos fallback descobertos automaticamente pela API do Gemini.'],
     ]
   );
 

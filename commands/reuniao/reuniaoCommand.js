@@ -561,9 +561,14 @@ async function handleVoiceStateUpdate(oldState, newState) {
   }
 }
 
+function temGravacaoAtiva() {
+  return gravacoesAtivas.size > 0;
+}
+
 module.exports = {
   data,
   execute,
   handleReuniaoInteraction,
   handleVoiceStateUpdate,
+  temGravacaoAtiva,
 };
