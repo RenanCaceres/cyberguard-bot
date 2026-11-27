@@ -1,6 +1,7 @@
 'use strict';
 
-require('dotenv').config();
+const dotenv = require('dotenv');
+dotenv.config();
 
 const fs = require('fs');
 const path = require('path');
@@ -12,6 +13,27 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const ENV_PATH_PADRAO = path.join(ROOT_DIR, '.env');
+
+function lerVariaveisGeminiDoEnvFile(envPath = ENV_PATH_PADRAO) {
+  try {
+    if (!fs.existsSync(envPath)) return {};
+    const parsed = dotenv.parse(fs.readFileSync(envPath, 'utf8'));
+    const resultado = {};
+    if (parsed.GEMINI_MODEL && parsed.GEMINI_MODEL.trim()) {
+      resultado.GEMINI_MODEL = parsed.GEMINI_MODEL.trim();
+      process.env.GEMINI_MODEL = resultado.GEMINI_MODEL;
+    }
+    if (parsed.GEMINI_FALLBACK_MODELS && parsed.GEMINI_FALLBACK_MODELS.trim()) {
+      resultado.GEMINI_FALLBACK_MODELS = parsed.GEMINI_FALLBACK_MODELS.trim();
+      process.env.GEMINI_FALLBACK_MODELS = resultado.GEMINI_FALLBACK_MODELS;
+    }
+    return resultado;
+  } catch {
+    return {};
+  }
+}
+
+lerVariaveisGeminiDoEnvFile();
 const SCRIPT_ATUALIZAR_GEMINI = path.join(ROOT_DIR, 'scripts', 'atualizar-gemini.js');
 const LOCK_REINICIO_PM2 = path.join(os.tmpdir(), 'cyberguard-gemini-pm2-restart.lock');
 
@@ -94,7 +116,11 @@ function extrairMensagemErro(err) {
 
 function ehCotaDiariaEsgotada(err) {
   const msg = extrairMensagemErro(err);
-  return msg.includes('PerDay') || msg.includes('GenerateRequestsPerDayPerProjectPerModel');
+  return (
+    msg.includes('PerDay') ||
+    msg.includes('GenerateRequestsPerDayPerProjectPerModel') ||
+    /requests per day/i.test(msg)
+  );
 }
 
 /**
@@ -241,30 +267,12 @@ async function testarModelo(modelo, { apiKey = getApiKey(), exigirAudio = true, 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`;
 
   try {
-    const reqTexto = axios.post(
+    // Testa texto primeiro para economizar cota (só testa áudio se o modelo responder ao texto)
+    const respTexto = await axios.post(
       url,
       { contents: [{ parts: [{ text: 'Responda apenas: OK' }] }] },
       { params: { key: apiKey }, timeout: timeoutMs }
     );
-
-    const reqAudio = exigirAudio
-      ? axios.post(
-          url,
-          {
-            contents: [
-              {
-                parts: [
-                  { inlineData: { mimeType: 'audio/wav', data: WAV_SILENCIOSO_B64 } },
-                  { text: 'Se o áudio for silêncio responda apenas [inaudível].' },
-                ],
-              },
-            ],
-          },
-          { params: { key: apiKey }, timeout: timeoutMs }
-        )
-      : Promise.resolve(null);
-
-    const [respTexto, respAudio] = await Promise.all([reqTexto, reqAudio]);
 
     const texto = respTexto.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (!texto) {
@@ -278,6 +286,21 @@ async function testarModelo(modelo, { apiKey = getApiKey(), exigirAudio = true, 
     }
 
     if (exigirAudio) {
+      const respAudio = await axios.post(
+        url,
+        {
+          contents: [
+            {
+              parts: [
+                { inlineData: { mimeType: 'audio/wav', data: WAV_SILENCIOSO_B64 } },
+                { text: 'Se o áudio for silêncio responda apenas [inaudível].' },
+              ],
+            },
+          ],
+        },
+        { params: { key: apiKey }, timeout: timeoutMs }
+      );
+
       const textoAudio = respAudio?.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
       if (!textoAudio) {
         return {
@@ -681,9 +704,16 @@ function iniciarMonitoramentoGemini() {
   const expressaoCron = process.env.CRON_GEMINI_CHECK || '0 4 * * *';
   const verificarSaude = async (origem) => {
     const atual = getModeloAtivo();
-    const res = await testarModelo(atual, { exigirAudio: true, timeoutMs: 10000 });
+    // No healthcheck rotineiro usa 1 requisição (texto) para poupar a cota diária gratuita
+    const res = await testarModelo(atual, { exigirAudio: false, timeoutMs: 10000 });
     if (res.ok) {
       console.log(`[gemini-monitor] (${origem}) ✅ Modelo ${atual} operacional (${res.latenciaMs}ms, versão real: ${res.modelVersion}).`);
+      return;
+    }
+
+    // Se for apenas cota diária esgotada no plano gratuito, não precisa sobrescrever o modelo padrão no healthcheck
+    if (res.cotaDiaria) {
+      console.warn(`[gemini-monitor] (${origem}) ⚠️ Cota diária atingida em ${atual}; fallbacks em memória serão usados nas próximas chamadas.`);
       return;
     }
 

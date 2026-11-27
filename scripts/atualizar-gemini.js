@@ -20,8 +20,10 @@
  *   node scripts/atualizar-gemini.js --restart-only [--delay-ms 12000]  # Reinício seguro PM2 (uso interno)
  */
 
-require('dotenv').config();
+const dotenv = require('dotenv');
+dotenv.config();
 
+const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const {
@@ -73,9 +75,17 @@ function reiniciarPm2SeDisponivel() {
       return { reiniciado: false, motivo: `app PM2 "${PM2_APP}" não encontrado neste host` };
     }
 
+    const envAtualizado = { ...process.env };
+    if (fs.existsSync(ENV_PATH)) {
+      const parsedEnv = dotenv.parse(fs.readFileSync(ENV_PATH, 'utf8'));
+      if (parsedEnv.GEMINI_MODEL) envAtualizado.GEMINI_MODEL = parsedEnv.GEMINI_MODEL;
+      if (parsedEnv.GEMINI_FALLBACK_MODELS) envAtualizado.GEMINI_FALLBACK_MODELS = parsedEnv.GEMINI_FALLBACK_MODELS;
+    }
+
     execFileSync('pm2', ['restart', PM2_APP, '--update-env'], {
       cwd: ROOT_DIR,
       encoding: 'utf8',
+      env: envAtualizado,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
