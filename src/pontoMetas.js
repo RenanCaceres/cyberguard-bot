@@ -383,6 +383,11 @@ async function logarPonto(client, embed) {
   }
 }
 
+function brParaIso(ddmmyyyy) {
+  const [d, m, y] = String(ddmmyyyy || '').split('/');
+  return d && m && y ? `${y}-${m}-${d}` : null;
+}
+
 /**
  * Executa o fechamento semanal de ponto:
  * 1. Calcula as horas de cada usuário na semana encerrada.
@@ -401,6 +406,25 @@ async function executarFechamentoSemanal(client, semanasAtras = 1, opcoes = {}) 
     if (jaExecutado) {
       console.log(`[pontoMetas] Fechamento da semana ${periodo.ini} a ${periodo.fim} já foi executado anteriormente (${jaExecutado}).`);
       return { executado: false, motivo: 'ja_executado', periodo };
+    }
+
+    const iniIso = brParaIso(periodo.ini);
+    const fimIso = brParaIso(periodo.fim);
+    if (iniIso && fimIso && (await pdb.periodoEmFerias(iniIso, fimIso))) {
+      console.log(`[pontoMetas] Semana ${periodo.ini} a ${periodo.fim} está em período de férias (ponto opcional). Fechamento e cobranças ignorados.`);
+      await pdb.setMeta(chaveMeta, `ferias_opcional:${new Date().toISOString()}`);
+      await logarPonto(
+        client,
+        new EmbedBuilder()
+          .setColor(0x3498db)
+          .setTitle('🏖️ Fechamento Semanal Pausado — Período de Férias')
+          .setDescription(
+            `A semana de **${periodo.ini} a ${periodo.fim}** está configurada como **Período de Férias (Ponto Opcional)**.\n` +
+            `Nenhuma cobrança de meta, DM ou relatório semanal de pendências foi enviado.`
+          )
+          .setTimestamp()
+      );
+      return { executado: false, motivo: 'ferias_ponto_opcional', periodo };
     }
   }
 
@@ -649,13 +673,20 @@ async function obterRelatorioSemanasMembro(client, discordId, pagina = 0, porPag
   const cargoInfo = await obterCargaHoraria(client, guildMember, discordId);
   const rowsSemanas = await pdb.historicoSemanasAluno(discordId, dataInicio);
   const semanaAtualId = await pdb.semanaAtual();
+  const feriasStatus = await pdb.statusFerias();
+
+  for (const s of rowsSemanas) {
+    const iniIso = brParaIso(s.ini_fmt) || s.semana_id;
+    const fimIso = brParaIso(s.fim_fmt) || s.semana_id;
+    s.emFerias = await pdb.periodoEmFerias(iniIso, fimIso);
+  }
 
   const totalSemanas = rowsSemanas.length;
   const totalPaginas = Math.max(1, Math.ceil(totalSemanas / porPagina));
   pagina = Math.min(Math.max(pagina, 0), totalPaginas - 1);
 
   const metaSeg = cargoInfo.metaSegundos;
-  const semanasConcluidas = rowsSemanas.filter((r) => r.semana_id !== semanaAtualId);
+  const semanasConcluidas = rowsSemanas.filter((r) => r.semana_id !== semanaAtualId && !r.emFerias);
   const totalAtingidas = semanasConcluidas.filter((r) => r.seg >= metaSeg).length;
   const taxaSucesso = semanasConcluidas.length > 0 ? Math.round((totalAtingidas / semanasConcluidas.length) * 100) : 100;
   const totalHorasAcumuladas = rowsSemanas.reduce((acc, r) => acc + r.seg, 0);
@@ -679,6 +710,7 @@ async function obterRelatorioSemanasMembro(client, discordId, pagina = 0, porPag
     taxaSucesso,
     totalHorasAcumuladas,
     semanaAtualId,
+    emFeriasAtivo: feriasStatus.emFerias,
     fatiaSemanas: fatia,
   };
 }
@@ -700,11 +732,20 @@ function renderizarEmbedSemanas(dados, opcoes = {}) {
     taxaSucesso,
     totalHorasAcumuladas,
     semanaAtualId,
+    emFeriasAtivo,
     fatiaSemanas,
   } = dados;
 
   const blocos = fatiaSemanas.map((s) => {
     const ehSemanaAtual = s.semana_id === semanaAtualId;
+    if (s.emFerias) {
+      return (
+        `📅 **Semana ${s.ini_fmt} a ${s.fim_fmt}**${ehSemanaAtual ? ' *(Semana Atual)*' : ''}\n` +
+        `> 🏖️ **Férias / Ponto Opcional** • **${fmtDur(s.seg)}** registradas\n` +
+        `> Registros: ${s.pontos_qtd} ponto(s)`
+      );
+    }
+
     const atingiu = s.seg >= metaSeg;
 
     let statusTexto;
@@ -736,6 +777,7 @@ function renderizarEmbedSemanas(dados, opcoes = {}) {
     .setColor(taxaSucesso >= 70 ? 0x2ecc71 : 0xe67e22)
     .setTitle(`📅 Histórico Semanal de Ponto — ${nomeCompleto}`)
     .setDescription(
+      (emFeriasAtivo ? '🏖️ **Status do Projeto:** Em Férias — Ponto Opcional (lembretes pausados)\n\n' : '') +
       `👤 **Membro:** <@${discordId}>\n` +
         `🏷️ **Regime Atual:** ${cargoInfo.cargoLabel} (${cargoInfo.cargaHoraria})\n` +
         `📆 **Entrada no Projeto:** ${dataInicioFmt}\n` +

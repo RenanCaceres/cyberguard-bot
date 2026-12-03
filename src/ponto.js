@@ -101,6 +101,8 @@ function temCargo(interaction, roleId) {
 }
 const isLider = (i) => temCargo(i, cfg().lideres);
 const isRH = (i) => temCargo(i, cfg().rh);
+const isGestaoFerias = (i) =>
+  isLider(i) || isRH(i) || Boolean(i.memberPermissions?.has?.('Administrator'));
 
 const btn = (id, label, style, emoji) => {
   const b = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
@@ -170,8 +172,217 @@ async function enviarPainel(canal) {
     btn('ponto:minhas_semanas', 'Minhas Semanas / Metas', ButtonStyle.Primary, '📅'),
     btn('ponto:resumo', 'Resumo (Líderes)', ButtonStyle.Secondary, '📊'),
     btn('ponto:adj_inicio', 'Ajustar ponto (RH)', ButtonStyle.Secondary, '✏️'),
+    btn('ponto:ferias_config', 'Férias / Opcional', ButtonStyle.Secondary, '🏖️'),
   );
   await canal.send({ embeds: [embed], components: [linha1, linha2] });
+}
+
+// ---------- férias / ponto opcional ----------
+async function montarPayloadFerias() {
+  const st = await pdb.statusFerias();
+  const c = st.config;
+
+  let cor = 0x2ecc71;
+  let statusTitulo = '🟢 Modo Normal — Ponto Obrigatório';
+  let statusDesc =
+    'As metas semanais, o fechamento semanal com cobranças e os lembretes automáticos estão **ativos**.';
+
+  if (st.emFerias) {
+    cor = 0x3498db;
+    statusTitulo = '🏖️ Período de Férias ATIVO — Ponto Opcional';
+    statusDesc =
+      'O ponto está **opcional** para todos os integrantes.\n' +
+      '• **Lembretes automáticos:** pausados\n' +
+      '• **Cobrança de meta semanal / DMs:** pausadas\n' +
+      '• **Registro de ponto:** liberado normalmente para quem quiser registrar horas opcionalmente';
+  } else if (st.agendado) {
+    cor = 0xf1c40f;
+    statusTitulo = '📅 Período de Férias Agendado';
+    statusDesc =
+      'As férias estão programadas para iniciar na data abaixo. Até lá, o ponto segue obrigatório.';
+  }
+
+  const periodoTexto = c?.inicio
+    ? `${fmtDataBr(c.inicio)} até ${c.fim ? fmtDataBr(c.fim) : 'Indeterminado (até desativar)'}`
+    : 'Nenhum período configurado';
+
+  const embed = new EmbedBuilder()
+    .setColor(cor)
+    .setTitle('🏖️ Configuração de Férias / Ponto Opcional')
+    .setDescription(`**Status Atual:** ${statusTitulo}\n\n${statusDesc}`)
+    .addFields(
+      { name: 'Período Configurado', value: periodoTexto, inline: true },
+      { name: 'Motivo / Observação', value: trunc(c?.motivo || '—', 256), inline: true },
+    )
+    .setFooter({ text: 'Apenas Líderes, RH e Administradores podem alterar esta configuração.' });
+
+  if (c?.atualizadoEm) {
+    embed.setTimestamp(new Date(c.atualizadoEm));
+  }
+
+  const row = new ActionRowBuilder().addComponents(
+    btn('ponto:ferias_modal_btn', 'Definir Período', ButtonStyle.Primary, '📅'),
+  );
+  if (!st.emFerias) {
+    row.addComponents(
+      btn('ponto:ferias_ativar_agora', 'Ativar Agora (Indeterminado)', ButtonStyle.Success, '🏖️'),
+    );
+  }
+  if (st.emFerias || st.agendado) {
+    row.addComponents(
+      btn('ponto:ferias_encerrar', 'Encerrar Férias (Voltar ao Normal)', ButtonStyle.Danger, '✅'),
+    );
+  }
+
+  return { embeds: [embed], components: [row] };
+}
+
+async function renderizarPainelFerias(interaction, atualizar = false) {
+  const payload = await montarPayloadFerias();
+  if (atualizar) {
+    return interaction.update(payload);
+  }
+  return interaction.reply(efemero(interaction, payload));
+}
+
+async function abrirModalFerias(interaction) {
+  const atual = await pdb.getFeriasConfig();
+  const hojeBr = fmtDataBr(pdb.dataIsoTZ());
+  const inicioVal = atual?.ativo && atual?.inicio ? fmtDataBr(atual.inicio) : hojeBr;
+  const fimVal = atual?.ativo && atual?.fim ? fmtDataBr(atual.fim) : '';
+  const motivoVal = atual?.ativo && atual?.motivo ? atual.motivo : '';
+
+  const modal = new ModalBuilder()
+    .setCustomId('ponto:ferias_modal')
+    .setTitle('Configurar Período de Férias');
+
+  const inputInicio = new TextInputBuilder()
+    .setCustomId('inicio')
+    .setLabel('Data de início (DD/MM/AAAA)')
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder('Ex: 03/12/2026')
+    .setValue(inicioVal)
+    .setRequired(true);
+
+  const inputFim = new TextInputBuilder()
+    .setCustomId('fim')
+    .setLabel('Data de término (DD/MM/AAAA — opcional)')
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder('Deixe vazio para ficar ativo até encerrar')
+    .setRequired(false);
+  if (fimVal) inputFim.setValue(fimVal);
+
+  const inputMotivo = new TextInputBuilder()
+    .setCustomId('motivo')
+    .setLabel('Motivo / Observação (opcional)')
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder('Ex: Recesso de fim de ano')
+    .setRequired(false);
+  if (motivoVal) inputMotivo.setValue(trunc(motivoVal, 100));
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(inputInicio),
+    new ActionRowBuilder().addComponents(inputFim),
+    new ActionRowBuilder().addComponents(inputMotivo),
+  );
+  return interaction.showModal(modal);
+}
+
+async function tratarModalFerias(interaction) {
+  const iniRaw = interaction.fields.getTextInputValue('inicio');
+  const fimRaw = interaction.fields.getTextInputValue('fim');
+  const motivo = interaction.fields.getTextInputValue('motivo')?.trim() || '';
+
+  const iniParsed = parsearDataFinal(iniRaw);
+  if (!iniParsed || iniParsed.error) {
+    return interaction.reply(
+      efemero(interaction, { content: '⚠️ Data de início inválida. Use o formato `DD/MM/AAAA` (ex: `03/12/2026`).' }),
+    );
+  }
+
+  let fimIso = null;
+  if (fimRaw && fimRaw.trim()) {
+    const fimParsed = parsearDataFinal(fimRaw);
+    if (!fimParsed || fimParsed.error) {
+      return interaction.reply(
+        efemero(interaction, { content: '⚠️ Data de término inválida. Use `DD/MM/AAAA` ou deixe em branco.' }),
+      );
+    }
+    if (fimParsed.dataIso < iniParsed.dataIso) {
+      return interaction.reply(
+        efemero(interaction, { content: '⚠️ A data de término não pode ser anterior à data de início.' }),
+      );
+    }
+    fimIso = fimParsed.dataIso;
+  }
+
+  await pdb.setFeriasConfig({
+    ativo: true,
+    inicio: iniParsed.dataIso,
+    fim: fimIso,
+    motivo,
+    atualizadoPor: interaction.user.id,
+    atualizadoEm: new Date().toISOString(),
+  });
+
+  await logar(
+    interaction.client,
+    new EmbedBuilder()
+      .setColor(0x3498db)
+      .setTitle('🏖️ Período de Férias Configurado')
+      .addFields(
+        { name: 'Configurado por', value: `<@${interaction.user.id}>`, inline: true },
+        { name: 'Início', value: fmtDataBr(iniParsed.dataIso), inline: true },
+        { name: 'Término', value: fimIso ? fmtDataBr(fimIso) : 'Indeterminado', inline: true },
+        { name: 'Motivo', value: trunc(motivo || '—', 256) },
+      )
+      .setTimestamp(),
+  );
+
+  return renderizarPainelFerias(interaction, true);
+}
+
+async function ativarFeriasAgora(interaction) {
+  const hojeIso = pdb.dataIsoTZ();
+  await pdb.setFeriasConfig({
+    ativo: true,
+    inicio: hojeIso,
+    fim: null,
+    motivo: 'Período de férias do projeto (ponto opcional)',
+    atualizadoPor: interaction.user.id,
+    atualizadoEm: new Date().toISOString(),
+  });
+
+  await logar(
+    interaction.client,
+    new EmbedBuilder()
+      .setColor(0x3498db)
+      .setTitle('🏖️ Modo Férias Ativado (Ponto Opcional)')
+      .setDescription(
+        `<@${interaction.user.id}> ativou o período de férias a partir de **${fmtDataBr(hojeIso)}** (prazo indeterminado).\n` +
+        'Lembretes e cobranças semanais de ponto estão pausados.',
+      )
+      .setTimestamp(),
+  );
+
+  return renderizarPainelFerias(interaction, true);
+}
+
+async function encerrarFeriasAgora(interaction) {
+  await pdb.encerrarFeriasConfig(interaction.user.id);
+
+  await logar(
+    interaction.client,
+    new EmbedBuilder()
+      .setColor(0x2ecc71)
+      .setTitle('✅ Período de Férias Encerrado')
+      .setDescription(
+        `<@${interaction.user.id}> encerrou o período de férias. O ponto voltou a ser **obrigatório** com lembretes e metas ativos.`,
+      )
+      .setTimestamp(),
+  );
+
+  return renderizarPainelFerias(interaction, true);
 }
 
 // ---------- seleção de tarefa ----------
@@ -1847,11 +2058,26 @@ async function handlePontoInteraction(interaction) {
       }
       if (nome === 'ajustar-ponto') { await ajustarComando(interaction); return true; }
       if (nome === 'importar-horas') { await importarComando(interaction); return true; }
+      if (nome === 'ferias-ponto') {
+        if (!isGestaoFerias(interaction)) {
+          await interaction.reply({ content: '🔒 Apenas Líderes, RH ou Administradores podem configurar as férias do ponto.', flags: EPH });
+          expirar(interaction, 10_000);
+          return true;
+        }
+        await renderizarPainelFerias(interaction, false);
+        return true;
+      }
       return false;
     }
 
     const id = interaction.customId;
     if (typeof id !== 'string' || !id.startsWith('ponto:')) return false;
+
+    if (id.startsWith('ponto:ferias_') && !isGestaoFerias(interaction)) {
+      await interaction.reply({ content: '🔒 Apenas Líderes, RH ou Administradores podem configurar as férias do ponto.', flags: EPH });
+      expirar(interaction, 10_000);
+      return true;
+    }
 
     // Resumo: só Líderes. Ajustes: só RH.
     const restritoLider =
@@ -1879,7 +2105,19 @@ async function handlePontoInteraction(interaction) {
     }
 
     if (interaction.isButton()) {
-      if (id === 'ponto:adj_inicio') {
+      if (id === 'ponto:ferias_config') {
+        await renderizarPainelFerias(interaction, false);
+        return true;
+      } else if (id === 'ponto:ferias_modal_btn') {
+        await abrirModalFerias(interaction);
+        return true;
+      } else if (id === 'ponto:ferias_ativar_agora') {
+        await ativarFeriasAgora(interaction);
+        return true;
+      } else if (id === 'ponto:ferias_encerrar') {
+        await encerrarFeriasAgora(interaction);
+        return true;
+      } else if (id === 'ponto:adj_inicio') {
         await iniciarAjustePainel(interaction);
         return true;
       } else if (id.startsWith('ponto:check_sim:')) {
@@ -1977,7 +2215,8 @@ async function handlePontoInteraction(interaction) {
       else if (id === 'ponto:adj_sel') await ajustarSelecionar(interaction);
       else if (id.startsWith('ponto:adj_tarefa:')) await ajustarTarefaSelecionada(interaction, Number(id.split(':')[2]));
     } else if (interaction.isModalSubmit()) {
-      if (id === 'ponto:fechar_modal') await fecharModal(interaction);
+      if (id === 'ponto:ferias_modal') await tratarModalFerias(interaction);
+      else if (id === 'ponto:fechar_modal') await fecharModal(interaction);
       else if (id.startsWith('ponto:rep_modal:')) await reporteModal(interaction, Number(id.split(':')[2]));
       else if (id.startsWith('ponto:adj_modal:')) await ajustarModal(interaction, Number(id.split(':')[2]));
       else if (id.startsWith('ponto:modal_nova_tarefa:')) await tratarNovaTarefaModal(interaction, id.slice('ponto:modal_nova_tarefa:'.length) || 'm');
@@ -2079,8 +2318,11 @@ async function verificarInatividadePontos(client) {
 // ---------- agendador (fechamento automático, lembretes e ranking semanal) ----------
 async function tick(client) {
   const { maxHoras, ranking } = cfg();
+  const ferias = await pdb.statusFerias();
 
-  await verificarInatividadePontos(client).catch((e) => console.error('[ponto] verificação inatividade:', e.message));
+  if (!ferias.emFerias) {
+    await verificarInatividadePontos(client).catch((e) => console.error('[ponto] verificação inatividade:', e.message));
+  }
 
   if (maxHoras > 0) {
     const fechados = await pdb.autoFecharExpirados(maxHoras);
@@ -2093,22 +2335,26 @@ async function tick(client) {
           .setTitle('⚠️ Ponto encerrado automaticamente')
           .setDescription(`<@${p.discord_id}> (${p.nome}) esqueceu o ponto aberto em **${trunc(p.tarefa_titulo, 200)}**. Contaram apenas ${maxHoras}h. O RH pode corrigir com **/ajustar-ponto**.`),
       );
-      client.users
-        .fetch(p.discord_id)
-        .then((u) =>
-          u.send(
-            `⏱️ Seu ponto em **${p.tarefa_titulo}** ficou aberto por mais de ${maxHoras}h e foi encerrado automaticamente (contaram ${maxHoras}h). ` +
-            'O Notion não foi atualizado. Se trabalhou mais tempo, peça ao RH para ajustar.',
-          ),
-        )
-        .catch(() => {});
+      if (!ferias.emFerias) {
+        client.users
+          .fetch(p.discord_id)
+          .then((u) =>
+            u.send(
+              `⏱️ Seu ponto em **${p.tarefa_titulo}** ficou aberto por mais de ${maxHoras}h e foi encerrado automaticamente (contaram ${maxHoras}h). ` +
+              'O Notion não foi atualizado. Se trabalhou mais tempo, peça ao RH para ajustar.',
+            ),
+          )
+          .catch(() => {});
+      }
     }
   }
 
-  // Lembrete único para quem saiu da call e não reportou o progresso.
-  for (const p of await pdb.reportesPendentesAntigos(LEMBRETE_REPORTE_HORAS)) {
-    await pdb.marcarLembrete(p.id);
-    await dmReporte(client, p, `⏰ Lembrete: você ainda não reportou o progresso da sessão de call de ${fmtDataHora(p.aberto_em)}.`);
+  // Lembrete único para quem saiu da call e não reportou o progresso (pausado durante férias).
+  if (!ferias.emFerias) {
+    for (const p of await pdb.reportesPendentesAntigos(LEMBRETE_REPORTE_HORAS)) {
+      await pdb.marcarLembrete(p.id);
+      await dmReporte(client, p, `⏰ Lembrete: você ainda não reportou o progresso da sessão de call de ${fmtDataHora(p.aberto_em)}.`);
+    }
   }
 
   // Ranking ao vivo (semana atual) no canal de ranking.

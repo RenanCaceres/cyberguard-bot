@@ -26,7 +26,7 @@ const MODULOS = {
     pdfPrincipal: 'Manual_Membro_Ponto.pdf',
     pdfSecundario: 'Manual_Lider_RH_Ponto.pdf',
     simulacao: 'simulacao_ponto.png',
-    comandos: ['/painel-ponto', '/ajustar-ponto', '/importar-horas'],
+    comandos: ['/painel-ponto', '/ajustar-ponto', '/importar-horas', '/relatorio-semanal', '/ferias-ponto'],
     regras: [
       '• **Abertura:** Botão no painel ou conexão na sala de voz dedicada.',
       '• **Tarefas no Notion:** Selecione uma demanda existente ou crie uma nova diretamente pelo Discord.',
@@ -34,6 +34,7 @@ const MODULOS = {
       '• **Checagem Horária:** A cada 1 hora o bot questiona sua atividade na DM; 3 avisos sem resposta encerram por inatividade.',
       '• **Teto Máximo:** 8 horas contínuas de limite de segurança.',
       '• **Encerramento:** Preenchimento obrigatório de progresso (0-100%), entregas e thread opcional de comprovantes.',
+      '• **Férias / Ponto Opcional:** Líderes e RH podem configurar períodos de férias via `/ferias-ponto` ou no painel, pausando obrigatoriedade de metas e lembretes.',
     ],
   },
   declaracao: {

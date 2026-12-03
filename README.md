@@ -49,7 +49,8 @@ Projetado para operar de ponta a ponta no servidor do Discord, o bot unifica a g
 # ⚡ Funcionalidades Principais
 
 ### 🕒 1. Sistema de Ponto Eletrônico v2 & Gestão de Horas
-- **Painel Interativo (`/painel-ponto`)**: Interface com botões intuitivos para **Abrir ponto**, **Fechar ponto**, visualização da **Lista em serviço**, **Ranking**, **Resumo gerencial (Líderes)** e **Ajuste de ponto (RH)**.
+- **Painel Interativo (`/painel-ponto`)**: Interface com botões intuitivos para **Abrir ponto**, **Fechar ponto**, visualização da **Lista em serviço**, **Ranking**, **Minhas Semanas / Metas**, **Resumo gerencial (Líderes)**, **Ajuste de ponto (RH)** e **Férias / Opcional (Líderes/RH)**.
+- **Período de Férias & Ponto Opcional (`/ferias-ponto`)**: Interface dedicada (acessível por comando ou botão no painel) para Líderes, RH e Administradores configurarem períodos de férias (com data de início/fim ou por tempo indeterminado). Durante as férias, o ponto torna-se opcional, todos os lembretes e checagens de ociosidade são pausados, o fechamento semanal não envia cobranças e as semanas aparecem marcadas como `🏖️ Férias / Ponto Opcional` no histórico sem prejudicar a taxa de sucesso.
 - **Criação de Tarefas no Notion pelo Discord**: Permite que o integrante selecione demandas em aberto ou crie uma nova tarefa diretamente no Notion (`➕ Criar tarefa no Notion` via modal com título e progresso inicial) no momento de abrir ou vincular seu ponto.
 - **Detecção Automática em Canal de Voz**: Conectar-se à sala de voz dedicada inicia o expediente automaticamente; desconectar-se conta com *grace period* de **60 segundos** contra quedas de conexão e encerra o registro solicitando o relato de entregas via DM.
 - **Checagem Ativa de Ociosidade (1 em 1 hora)**: Disparo de DMs periódicas questionando se o membro segue em atividade (`Sim, continuo trabalhando` / `Não, já encerrei`). Clicar em `Não` abre imediatamente o modal de relato para encerramento; ignorar 3 avisos consecutivos encerra o ponto automaticamente por inatividade (além do teto de segurança de **8 horas**).
@@ -297,6 +298,7 @@ flowchart TD
 | `/ajustar-ponto` | Exclusivo RH | Permite ajustar horários de pontos fechados (máx. 24h) com auditoria e aviso em DM |
 | `/importar-horas` | Exclusivo RH | Importa ou substitui saldos consolidados de membros sem inflar o ranking semanal |
 | `/relatorio-semanal` | Membros & Líderes/RH | Consulta o histórico de metas e horas de todas as semanas desde o ingresso (com opção de fechar semana para líderes) |
+| `/ferias-ponto` | Liderança, RH & Admin | Configura período de férias do projeto (torna o ponto opcional e pausa lembretes e cobranças semanais) |
 | `/painel-advertencias` | Liderança & RH | Publica o painel administrativo para abertura, fila e gestão do processo disciplinar |
 | `/advertir` | Liderança & RH | Registra uma advertência formal (*Leve*, *Média* ou *Grave*) contra um membro |
 | `/minhas-advertencias` | Qualquer Membro | Consulta privada (ephemeral) do histórico de advertências do próprio usuário |

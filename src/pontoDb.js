@@ -486,6 +486,106 @@ async function setMeta(chave, valor) {
   );
 }
 
+function dataIsoTZ(dataRef = new Date()) {
+  return new Date(dataRef).toLocaleDateString('en-CA', { timeZone: TZ }); // YYYY-MM-DD
+}
+
+async function getFeriasConfig() {
+  const raw = await getMeta('ferias_config');
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function getFeriasHistorico() {
+  const raw = await getMeta('ferias_historico');
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+async function registrarHistoricoFerias(periodo) {
+  if (!periodo?.inicio) return;
+  const hist = await getFeriasHistorico();
+  const idx = hist.findIndex((h) => h.inicio === periodo.inicio && (h.fim || '') === (periodo.fim || ''));
+  if (idx >= 0) {
+    hist[idx] = { inicio: periodo.inicio, fim: periodo.fim || null, motivo: periodo.motivo || '' };
+  } else {
+    hist.push({ inicio: periodo.inicio, fim: periodo.fim || null, motivo: periodo.motivo || '' });
+  }
+  await setMeta('ferias_historico', JSON.stringify(hist.slice(-50)));
+}
+
+async function setFeriasConfig(cfgObj) {
+  await setMeta('ferias_config', JSON.stringify(cfgObj));
+  if (cfgObj?.ativo && cfgObj.inicio && cfgObj.fim) {
+    await registrarHistoricoFerias({
+      inicio: cfgObj.inicio,
+      fim: cfgObj.fim,
+      motivo: cfgObj.motivo || '',
+    });
+  }
+}
+
+async function encerrarFeriasConfig(atualizadoPor) {
+  const atual = await getFeriasConfig();
+  const hoje = dataIsoTZ();
+  if (atual?.ativo && atual.inicio && !atual.fim && hoje >= atual.inicio) {
+    await registrarHistoricoFerias({
+      inicio: atual.inicio,
+      fim: hoje,
+      motivo: atual.motivo || '',
+    });
+  }
+  const novo = {
+    ativo: false,
+    inicio: atual?.inicio || null,
+    fim: atual?.fim || null,
+    motivo: atual?.motivo || '',
+    atualizadoPor: atualizadoPor || null,
+    atualizadoEm: new Date().toISOString(),
+  };
+  await setMeta('ferias_config', JSON.stringify(novo));
+  return novo;
+}
+
+async function statusFerias(dataRef = new Date()) {
+  const cfg = await getFeriasConfig();
+  if (!cfg || !cfg.ativo) {
+    return { emFerias: false, agendado: false, expirado: false, config: cfg };
+  }
+  const hoje = dataIsoTZ(dataRef);
+  if (cfg.inicio && hoje < cfg.inicio) {
+    return { emFerias: false, agendado: true, expirado: false, config: cfg };
+  }
+  if (cfg.fim && hoje > cfg.fim) {
+    return { emFerias: false, agendado: false, expirado: true, config: cfg };
+  }
+  return { emFerias: true, agendado: false, expirado: false, config: cfg };
+}
+
+async function periodoEmFerias(iniIso, fimIso) {
+  const cfg = await getFeriasConfig();
+  const intercepta = (pIni, pFim) => {
+    if (!pIni) return false;
+    if (fimIso < pIni) return false;
+    if (pFim && iniIso > pFim) return false;
+    return true;
+  };
+  if (cfg?.ativo && intercepta(cfg.inicio, cfg.fim)) {
+    return true;
+  }
+  const hist = await getFeriasHistorico();
+  return hist.some((h) => intercepta(h.inicio, h.fim));
+}
+
 // Retorna o total de horas registradas de todos os alunos em uma determinada semana (offset semanasAtras).
 // Não inclui saldo importado em lote.
 async function totaisSemana(semanasAtras = 1) {
@@ -567,6 +667,7 @@ module.exports = {
   marcarNotion, marcarPlanilha, salvarAnexos, listarAbertos, resumoPorAluno, resumoPorAlunoSomenteBot, totalAluno, historicoAluno,
   ultimosPontos, ajustarPonto, ajustarFechamento, importarSaldo, ranking, autoFecharExpirados,
   semanaAtual, periodoSemana, getMeta, setMeta,
+  dataIsoTZ, getFeriasConfig, getFeriasHistorico, setFeriasConfig, encerrarFeriasConfig, statusFerias, periodoEmFerias,
   importarKov, kovJaImportado, kovPendentesPlanilha,
   pontosParaVerificarInatividade, incrementarAvisoInatividade, confirmarAtividade, encerrarPorInatividade, fecharPorCheckNao,
   totaisSemana, historicoSemanasAluno,
