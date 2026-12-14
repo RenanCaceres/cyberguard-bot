@@ -107,7 +107,7 @@ async function processarSaidasPerdidas(client, membrosAtuais) {
       try {
         usuario = await client.users.fetch(registro.discord_id);
         discordTag = usuario.tag;
-        avatarUrl = usuario.displayAvatarURL({ extension: 'png', size: 256 });
+        avatarUrl = usuario.displayAvatarURL({ extension: 'png', size: 512 });
       } catch (errUsuario) {
         console.warn(
           `Não foi possível buscar dados do usuário ${registro.discord_id} (provavelmente conta deletada):`,
@@ -181,6 +181,8 @@ async function processarSaidasPerdidas(client, membrosAtuais) {
           nome,
           discordTag,
           avatarUrl,
+          area: registro.area_interesse || null,
+          ehLider: registro.papel === 'lider',
         });
       } catch (errCartao) {
         console.error('Erro ao postar cartão de saída retroativo de', registro.discord_id, errCartao);

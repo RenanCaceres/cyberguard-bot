@@ -216,7 +216,9 @@ async function handleAprovacaoInteraction(interaction) {
     tipo: 'entrada',
     nome: nomeReferencia,
     discordTag: usuarioDiscord.tag,
-    avatarUrl: usuarioDiscord.displayAvatarURL({ extension: 'png', size: 256 }),
+    avatarUrl: usuarioDiscord.displayAvatarURL({ extension: 'png', size: 512 }),
+    area: membroAtualizado.area_interesse || null,
+    ehLider: Boolean(ehLiderAprovado),
   });
 
   if (config.roleAprovadoNome || membroAtualizado.area_interesse || ehLiderAprovado) {

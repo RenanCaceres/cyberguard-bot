@@ -414,11 +414,32 @@ client.on('guildMemberRemove', async (member) => {
       console.error('Erro ao agendar atualização da hierarquia (saída):', errHierarquia);
     }
 
+    const nomesFrentes = new Set([
+      'Social Media & Copy',
+      'Recursos Humanos',
+      'Design',
+      'Hardware Hacking',
+      'Hacking Ético',
+      'Red Team',
+      'Blue Team',
+      'Educacional',
+      'Desenvolvimento',
+    ]);
+    const cargoFrente = member.roles?.cache?.find((r) => nomesFrentes.has(r.name));
+    const areaSaida = registro?.area_interesse || (cargoFrente ? cargoFrente.name : null);
+    const roleLiderLower = (config.roleLiderNome || 'líderes').toLowerCase();
+    const ehLiderSaida = Boolean(
+      registro?.papel === 'lider' ||
+        member.roles?.cache?.some((r) => (r.name || '').toLowerCase() === roleLiderLower)
+    );
+
     await postarCartao(client, config.channelBoasVindasId, {
       tipo: 'saida',
       nome,
       discordTag: member.user.tag,
-      avatarUrl: member.user.displayAvatarURL({ extension: 'png', size: 256 }),
+      avatarUrl: member.user.displayAvatarURL({ extension: 'png', size: 512 }),
+      area: areaSaida,
+      ehLider: ehLiderSaida,
     });
 
     let foiExpulso = false;
