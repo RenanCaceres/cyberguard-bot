@@ -266,21 +266,29 @@ function formatarMensagemWhatsApp({
   const corpoFmt = converterMarkdownDiscordParaWhatsApp(descricao);
   const tituloFmt = String(titulo || '').trim();
 
-  if (tipo === 'evento' && dadosEvento) {
+  if (dadosEvento) {
+    const tituloEventoFmt = String(dadosEvento.tituloEvento || '').trim();
     const linhas = [
-      '📅 *EVENTO AGENDADO — CYBERGUARD*',
+      tipo === 'combinado'
+        ? '📢 *AVISO + EVENTO — CYBERGUARD*'
+        : '📅 *EVENTO AGENDADO — CYBERGUARD*',
       `*${tituloFmt}*`,
       '',
+      corpoFmt,
+      '',
+    ];
+    if (tituloEventoFmt && tituloEventoFmt.toLowerCase() !== tituloFmt.toLowerCase()) {
+      linhas.push(`📌 *Evento no Calendar:* ${tituloEventoFmt}`);
+    }
+    linhas.push(
       `🗓️ *Data:* ${dadosEvento.dataFormatada}`,
       `⏰ *Horário:* ${dadosEvento.horarioFormatado} (Horário de Brasília)`,
-      `📍 *Local:* ${dadosEvento.local || 'Discord • CyberGuard UTFPR'}`,
-      '',
-      corpoFmt,
-    ];
+      `📍 *Local:* ${dadosEvento.local || 'Discord • CyberGuard UTFPR'}`
+    );
     if (dadosEvento.linkTemplate) {
       linhas.push('', '📆 *Adicionar ao Google Calendar:*', dadosEvento.linkTemplate);
     }
-    linhas.push('', `_Destino: ${escopoLabel} • Organizado por ${autorNome}_`);
+    linhas.push('', `_Destino: ${escopoLabel} • Enviado por ${autorNome}_`);
     return linhas.join('\n');
   }
 

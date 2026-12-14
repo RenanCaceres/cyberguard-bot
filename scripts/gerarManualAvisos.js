@@ -110,9 +110,9 @@ async function gerarManualLiderAvisos() {
   doc.listaItem('Título do Aviso: resumo direto do assunto (ex.: "Alinhamento das Demandas da Sprint").');
   doc.listaItem('Corpo do Texto: mensagem completa do aviso, com orientações, prazos e links necessários.');
 
-  doc.subsecao('Etapa 3: Prévia e Escolha — Enviar Agora ou Agendar Envio');
+  doc.subsecao('Etapa 3: Prévia, Checkbox de Evento e Escolha de Envio');
   doc.paragrafo(
-    'Ao confirmar o formulário, o bot apresenta uma prévia privada com o resumo do comunicado e oferece três opções:'
+    'Ao confirmar o formulário do aviso, o bot apresenta uma prévia privada com o checkbox "⬜ Marcar evento no Google Calendar" (que abre os campos de data, horário, local e pauta para vincular um evento no mesmo disparo) e as ações:'
   );
   doc.listaItem('🚀 Enviar Agora: dispara imediatamente o aviso no tópico privado, na DM dos membros, por e-mail institucional e no WhatsApp (Avisos da Comunidade para Todos os Setores ou grupo do time específico).');
   doc.listaItem('⏰ Agendar Envio: abre uma janela solicitando a Data do Envio (DD/MM/AAAA, "hoje" ou "amanhã") e o Horário de Brasília (HH:MM). O aviso fica salvo no PostgreSQL e é disparado automaticamente no horário programado, com aviso de confirmação na DM do autor.');
@@ -135,8 +135,9 @@ async function gerarManualLiderAvisos() {
   doc.listaItem('Local ou Link da Call: informe a sala do Discord, link do Google Meet ou sala física na UTFPR.');
   doc.listaItem('Descrição / Pauta: tópicos a serem discutidos no encontro.');
 
-  doc.subsecao('Etapa 3: Escolher Disparo Imediato ou Agendado & Gestão de Agendados');
-  doc.listaItem('Assim como nos avisos, após enviar o formulário do evento, escolha entre "🚀 Enviar Agora" ou "⏰ Agendar Envio". Quando agendado, o evento só é criado no Google Calendar e enviado no Discord/DM/E-mail no horário programado.');
+  doc.subsecao('Etapa 3: Checkbox de Aviso, Disparo Imediato/Agendado & Gestão');
+  doc.listaItem('Modo Somente Google Calendar (padrão) ou com Aviso: ao concluir o formulário do evento, o bot exibe o checkbox "⬜ Também enviar aviso (Discord / DM / WhatsApp)". Se permanecer desmarcado, apenas o evento no Google Calendar e o convite .ics por e-mail são disparados; se marcado, abre a caixa de Título e Corpo do Aviso para enviar tudo junto no Discord, DM, E-mail e WhatsApp.');
+  doc.listaItem('Escolha entre "🚀 Enviar Agora" ou "⏰ Agendar Envio": quando agendado, nada é disparado antes da data e horário programados.');
   doc.listaItem('Botão "⏰ Envios Agendados" no Painel: permite que Líderes (para seus agendamentos/setor) e RH/Presidência (todos) consultem a fila pendente e escolham Enviar Agora, Reagendar ou Cancelar qualquer envio antes do disparo.');
 
   // Inserção da Simulação 2: Evento e Google Calendar

@@ -155,7 +155,8 @@ const MODULOS = {
     comandos: ['/painel-avisos', 'Canal #avisos'],
     regras: [
       '• **Painel Permanente:** Botões Enviar Aviso, Marcar Evento, Envios Agendados e Meus Avisos & Eventos.',
-      '• **Enviar Agora ou Agendar:** Após preencher o formulário, o líder revisa a prévia e escolhe entre disparo imediato ou agendado (Horário de Brasília).',
+      '• **Checkboxes Cruzados (Aviso ↔ Evento):** Na prévia, um Aviso pode marcar "Marcar evento no Google Calendar" e um Evento pode marcar "Também enviar aviso" (sem marcar, o Evento envia apenas no Google Calendar + e-mail .ics).',
+      '• **Enviar Agora ou Agendar:** Após revisar a prévia, o líder escolhe entre disparo imediato ou agendado (Horário de Brasília).',
       '• **Gestão de Agendados:** Botão Envios Agendados permite consultar, disparar antes da hora, reagendar ou cancelar envios pendentes.',
       '• **Privacidade por Setor:** Comunicados segmentados em tópicos privados restritos (PrivateThread).',
       '• **Google Calendar:** Agendamento automático com convite RFC 5545 (METHOD:REQUEST) no momento do disparo.',

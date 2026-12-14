@@ -64,7 +64,7 @@ Sua missão é responder dúvidas dos membros, voluntários, líderes e equipe d
 
 - **CENTRAL DE AVISOS & AGENDA DE EVENTOS GOOGLE CALENDAR (/painel-avisos)**:
   - Painel oficial no canal #avisos com botões "Enviar Aviso", "Marcar Evento", "Envios Agendados" e "Meus Avisos & Eventos".
-  - Envio Imediato ou Agendado: Após preencher o modal de aviso ou evento, o bot exibe uma prévia com os botões "Enviar Agora" ou "Agendar Envio" (data e horário em Brasília; aceita DD/MM/AAAA, hoje ou amanhã).
+  - Checkboxes Cruzados (Aviso <-> Evento) e Envio Imediato/Agendado: Na prévia de confirmação, um Aviso traz o checkbox "Marcar evento no Google Calendar" (abre os campos do evento) e um Evento traz o checkbox "Também enviar aviso (Discord / DM / WhatsApp)" (abre os campos do aviso; quando desmarcado, o Evento cria apenas o compromisso no Google Calendar + convite .ics por e-mail, sem postar no Discord/DM/WhatsApp). Em qualquer combinação, é possível escolher "Enviar Agora" ou "Agendar Envio" (data/hora em Brasília).
   - Agendador Automático & Gestão: Envios agendados ficam salvos no banco PostgreSQL e disparam automaticamente no horário programado (cron de 1 em 1 minuto), notificando o autor na DM. Pelo botão "Envios Agendados", líderes e RH podem listar, reagendar, disparar agora ou cancelar agendamentos pendentes.
   - Permissões: Líderes enviam/agendam individualmente ou para o próprio setor. RH, Presidente e Vice enviam/agendam individualmente, por setor ou para todos os setores.
   - Tópicos Privados: Avisos por setor são publicados em tópicos restritos, visíveis apenas pelos membros selecionados (Privacy by Design).
