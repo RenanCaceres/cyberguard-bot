@@ -69,7 +69,8 @@ Sua missão é responder dúvidas dos membros, voluntários, líderes e equipe d
   - Permissões: Líderes enviam/agendam individualmente ou para o próprio setor. RH, Presidente e Vice enviam/agendam individualmente, por setor ou para todos os setores.
   - Tópicos Privados: Avisos por setor são publicados em tópicos restritos, visíveis apenas pelos membros selecionados (Privacy by Design).
   - Google Calendar: Agendamento automático integrado via Google Calendar API v3 e convite iCalendar (RFC 5545 METHOD:REQUEST) por e-mail com link de acesso rápido no momento do disparo.
-  - Notificações multicanal: Tópico privado no Discord, DM direta e e-mail institucional.
+  - Integração WhatsApp (WAHA): Quando o aviso/evento é para "Todos os Setores", replica automaticamente no canal de Avisos da Comunidade CyberGuard no WhatsApp; quando é para um setor/time específico, envia no grupo do WhatsApp daquele time (resolvendo os links de WHATSAPP_LINKS_AREA ou WAHA_GRUPOS_SETORES_JSON). Envios individuais nunca vão para grupos.
+  - Notificações multicanal: Tópico privado no Discord, DM direta, e-mail institucional e WhatsApp (para avisos gerais e setoriais).
   - Consulta do membro: Botão "Meus Avisos & Eventos" exibe histórico privado efêmero apenas de avisos/eventos já enviados (nunca exibe agendados pendentes).
 
 - **ENCURTADOR DE LINKS (/encurtar)**:

@@ -29,6 +29,10 @@ const {
   gerarIcsEvento,
   criarEventoGoogleCalendar,
 } = require('./calendarService');
+const {
+  descreverDestinoWhatsAppPreview,
+  enviarAvisoOuEventoWhatsApp,
+} = require('./wahaService');
 
 const LISTA_SETORES = [
   'Hacking Ético',
@@ -323,10 +327,10 @@ function montarPainelAvisos() {
         '### 🧭 Como funciona?\n' +
         '📢 **Enviar Aviso**\n' +
         'Cria um comunicado com **Título** e **Corpo do Texto** com opção de **🚀 Enviar Agora** ou **⏰ Agendar Envio**. ' +
-        'No disparo, o aviso é publicado neste canal de forma **restrita (visível apenas para os destinatários)**, enviado na DM e por **E-mail**.\n\n' +
+        'No disparo, o aviso é publicado neste canal de forma **restrita (visível apenas para os destinatários)**, enviado na DM, por **E-mail** e no **WhatsApp** (Avisos da Comunidade para Todos os Setores ou grupo do time específico).\n\n' +
         '📅 **Marcar Evento (Google Calendar)**\n' +
         'Marca reuniões, treinamentos ou entregas com **Título**, **Data/Horário** e **Descrição** — também com opção de **🚀 Enviar Agora** ou **⏰ Agendar Envio** —, ' +
-        'sincronizando **automaticamente com o Google Calendar** dos membros selecionados e notificando no Discord e por E-mail.\n\n' +
+        'sincronizando **automaticamente com o Google Calendar** dos membros selecionados e notificando no Discord, E-mail e WhatsApp.\n\n' +
         '⏰ **Envios Agendados**\n' +
         'Permite que Líderes, RH e Presidência consultem, reagendem, disparem imediatamente ou cancelem avisos e eventos programados.\n\n' +
         '📬 **Meus Avisos & Eventos**\n' +
@@ -1119,6 +1123,18 @@ function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
       }
     );
 
+  const previewWa = descreverDestinoWhatsAppPreview({
+    escopo: confirmacao.escopo,
+    setorAlvo: confirmacao.setorAlvo,
+  });
+  if (previewWa) {
+    embed.addFields({
+      name: '📲 Replicação no WhatsApp',
+      value: previewWa,
+      inline: false,
+    });
+  }
+
   if (ehEvento && confirmacao.dadosEvento) {
     const tsIni = Math.floor(new Date(confirmacao.dadosEvento.inicio).getTime() / 1000);
     const tsFim = Math.floor(new Date(confirmacao.dadosEvento.fim).getTime() / 1000);
@@ -1257,10 +1273,25 @@ function montarEmbedDetalheAgendado(registro, { tituloHeader = null, alertaExtra
 /**
  * Monta o embed de resumo após o disparo efetivo de um Aviso ou Evento.
  */
+function formatarLinhaResumoWhatsApp(resWhatsapp, escopo) {
+  if (!resWhatsapp) return '';
+  if (resWhatsapp.enviado) {
+    return `\n• **WhatsApp:** ✅ Publicado em ${resWhatsapp.nomeDestino}`;
+  }
+  if (!resWhatsapp.ignorado && resWhatsapp.erro) {
+    return `\n• **WhatsApp:** ⚠️ Falha no envio (${resWhatsapp.erro})`;
+  }
+  if (resWhatsapp.ignorado && escopo !== 'individual' && resWhatsapp.motivo) {
+    return `\n• **WhatsApp:** ℹ️ ${resWhatsapp.motivo}`;
+  }
+  return '';
+}
+
 function montarEmbedResumoEnvio(res, { origemAgendada = false, registroId = null } = {}) {
   const prefixoAgendado = origemAgendada && registroId
     ? `*(Disparo automático do agendamento **#${registroId}**)*\n\n`
     : '';
+  const linhaWhatsapp = formatarLinhaResumoWhatsApp(res.resWhatsapp, res.escopo);
 
   if (res.tipo === 'aviso') {
     return new EmbedBuilder()
@@ -1274,7 +1305,8 @@ function montarEmbedResumoEnvio(res, { origemAgendada = false, registroId = null
           `• **Tópico Restrito no Canal de Avisos:** ${res.thread ? `<#${res.thread.id}> *(visível apenas para os selecionados)*` : 'Salvo no painel individual'}\n` +
           `• **Notificações via DM:** ${res.dmsEnviadas}/${res.destinatarios.length} entregue(s)\n` +
           `• **E-mails Enviados:** ${res.statsEmail.enviados} enviado(s)` +
-          (res.statsEmail.semEmail > 0 ? ` *(${res.statsEmail.semEmail} sem e-mail cadastrado)*` : '')
+          (res.statsEmail.semEmail > 0 ? ` *(${res.statsEmail.semEmail} sem e-mail cadastrado)*` : '') +
+          linhaWhatsapp
       )
       .setTimestamp();
   }
@@ -1295,7 +1327,8 @@ function montarEmbedResumoEnvio(res, { origemAgendada = false, registroId = null
         `• **Google Calendar:** ${statusApiTxt}\n` +
         `• **Agendas / E-mails Enviados:** ${res.statsEmail.enviados} convite(s) entregue(s)` +
         (res.statsEmail.semEmail > 0 ? ` *(${res.statsEmail.semEmail} sem e-mail cadastrado)*` : '') +
-        `\n• **Notificações via DM:** ${res.dmsEnviadas}/${res.destinatarios.length} entregue(s)`
+        `\n• **Notificações via DM:** ${res.dmsEnviadas}/${res.destinatarios.length} entregue(s)` +
+        linhaWhatsapp
     )
     .setTimestamp();
 }
@@ -1380,9 +1413,20 @@ async function executarEnvioAvisoOuEvento({
       destinatarios,
     });
 
+    const resWhatsapp = await enviarAvisoOuEventoWhatsApp({
+      tipo: 'aviso',
+      escopo,
+      setorAlvo,
+      titulo,
+      descricao,
+      escopoLabel,
+      autorNome: autorNomeFinal,
+    });
+
     return {
       ok: true,
       tipo: 'aviso',
+      escopo,
       titulo,
       escopoLabel,
       autorNome: autorNomeFinal,
@@ -1391,6 +1435,7 @@ async function executarEnvioAvisoOuEvento({
       dmsEnviadas,
       statsEmail,
       resCalendar: null,
+      resWhatsapp,
     };
   }
 
@@ -1486,9 +1531,26 @@ async function executarEnvioAvisoOuEvento({
     },
   });
 
+  const resWhatsapp = await enviarAvisoOuEventoWhatsApp({
+    tipo: 'evento',
+    escopo,
+    setorAlvo,
+    titulo,
+    descricao,
+    escopoLabel,
+    autorNome: autorNomeFinal,
+    dadosEvento: {
+      dataFormatada,
+      horarioFormatado,
+      local: localInput,
+      linkTemplate: resCalendar.linkTemplate,
+    },
+  });
+
   return {
     ok: true,
     tipo: 'evento',
+    escopo,
     titulo,
     escopoLabel,
     autorNome: autorNomeFinal,
@@ -1497,6 +1559,7 @@ async function executarEnvioAvisoOuEvento({
     dmsEnviadas,
     statsEmail,
     resCalendar,
+    resWhatsapp,
     dataFormatada,
     horarioFormatado,
     localInput,

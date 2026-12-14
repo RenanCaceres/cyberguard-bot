@@ -48,6 +48,7 @@ async function gerarManualLiderAvisos() {
   doc.listaItem('Mensagem Direta (DM): notificação individual e privada na DM de cada participante.');
   doc.listaItem('E-mail Institucional: encaminhamento imediato em HTML responsivo para os e-mails dos membros.');
   doc.listaItem('Google Calendar Automático: geração de convites no padrão RFC 5545 (METHOD:REQUEST) e integração com a Google Calendar API v3, adicionando o evento diretamente na agenda dos membros.');
+  doc.listaItem('WhatsApp Automático (WAHA): avisos e eventos para Todos os Setores são replicados no canal de Avisos da Comunidade CyberGuard; envios para um setor específico são publicados no grupo de WhatsApp daquele time (envios individuais permanecem privados).');
 
   doc.alerta(
     'Privacidade Estrita por Setor (LGPD Art. 46)',
@@ -113,7 +114,7 @@ async function gerarManualLiderAvisos() {
   doc.paragrafo(
     'Ao confirmar o formulário, o bot apresenta uma prévia privada com o resumo do comunicado e oferece três opções:'
   );
-  doc.listaItem('🚀 Enviar Agora: dispara imediatamente o aviso no tópico privado, na DM dos membros e por e-mail institucional.');
+  doc.listaItem('🚀 Enviar Agora: dispara imediatamente o aviso no tópico privado, na DM dos membros, por e-mail institucional e no WhatsApp (Avisos da Comunidade para Todos os Setores ou grupo do time específico).');
   doc.listaItem('⏰ Agendar Envio: abre uma janela solicitando a Data do Envio (DD/MM/AAAA, "hoje" ou "amanhã") e o Horário de Brasília (HH:MM). O aviso fica salvo no PostgreSQL e é disparado automaticamente no horário programado, com aviso de confirmação na DM do autor.');
   doc.listaItem('❌ Cancelar: descarta a prévia sem disparar nenhuma notificação.');
 
@@ -207,6 +208,11 @@ async function gerarManualMembroAvisos() {
         'E-mail Institucional',
         'Caixa de entrada (@alunos.utfpr.edu.br).',
         'Comprovação formal e convite de calendário.',
+      ],
+      [
+        'WhatsApp (Comunidade / Time)',
+        'Canal de Avisos (geral) ou grupo do seu setor.',
+        'Visibilidade rápida no celular para avisos gerais e setoriais.',
       ],
     ]
   );

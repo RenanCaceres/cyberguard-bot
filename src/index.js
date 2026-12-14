@@ -26,6 +26,7 @@ const ajudaCommand = require('../commands/ajuda/ajudaCommand');
 const encurtarCommand = require('../commands/encurtar/encurtarCommand');
 const suporteDuvidas = require('./suporteDuvidas');
 const avisos = require('./avisos');
+const wahaService = require('./wahaService');
 const encurtador = require('./encurtador');
 const geminiService = require('./geminiService');
 const { iniciarLimpezaBackups } = require('../commands/reuniao/limpezaBackup');
@@ -68,6 +69,18 @@ client.once('ready', async () => {
   suporteDuvidas.garantirPainelDuvidas(client).catch((e) => console.error('[suporte] Erro no painel de dúvidas:', e));
   avisos.garantirPainelAvisos(client).catch((e) => console.error('[avisos] Erro no painel de avisos:', e));
   avisos.iniciarCronAvisosAgendados(client);
+  if (wahaService.estaConfiguradoWaha()) {
+    wahaService
+      .garantirSessaoWahaAtiva()
+      .then((st) => {
+        if (st.ok) {
+          console.log(`[waha] Sessão WhatsApp "${config.waha.session}" ativa (WORKING).`);
+        } else {
+          console.warn(`[waha] Sessão WhatsApp "${config.waha.session}" indisponível no boot: ${st.erro}`);
+        }
+      })
+      .catch((e) => console.error('[waha] Erro ao inicializar sessão WhatsApp:', e.message));
+  }
   ponto.init(client)
     .then(() => kovLogs.init(client))
     .catch((e) => console.error('[ponto] init:', e));

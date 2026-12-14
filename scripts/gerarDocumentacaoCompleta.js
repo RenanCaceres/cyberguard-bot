@@ -357,7 +357,8 @@ async function gerarDocumentacaoCompleta() {
   doc.listaItem('Prévia e Escolha do Momento de Envio: após o preenchimento do modal de Aviso ou Evento, o bot exibe uma prévia privada com os botões "🚀 Enviar Agora" (disparo imediato), "⏰ Agendar Envio" (data e horário no fuso America/Sao_Paulo, aceitando DD/MM/AAAA, hoje ou amanhã) e "❌ Cancelar".');
   doc.listaItem('Agendador Persistente em Banco & Cron (1 min): itens agendados ficam salvos em avisos_eventos com status = "agendado" e são reivindicados atomicamente (FOR UPDATE SKIP LOCKED) pelo cron a cada minuto, executando todo o pipeline multicanal (Tópico Privado, DM, E-mail e Google Calendar) e enviando resumo de confirmação na DM do autor.');
   doc.listaItem('Botão "⏰ Envios Agendados": restrito a Líderes, RH e Presidência, permite listar a fila programada e acionar Enviar Agora, Reagendar ou Cancelar Agendamento.');
-  doc.listaItem('Tríplice Notificação: publicação no tópico privado + mensagem direta individual (DM) com embed detalhado + despacho de e-mail institucional responsivo.');
+  doc.listaItem('Replicação Automática no WhatsApp (src/wahaService.js): comunicados e eventos para "Todos os Setores" são publicados no canal de Avisos da Comunidade CyberGuard (WAHA_AVISOS_TODOS_CHAT_ID); comunicados para um setor específico são enviados ao grupo de WhatsApp daquele time resolvido dinamicamente via WHATSAPP_LINKS_AREA (com fallback em WAHA_GRUPOS_SETORES_JSON). Envios individuais não são replicados em grupos.');
+  doc.listaItem('Distribuição Multicanal: publicação no tópico privado + mensagem direta individual (DM) com embed detalhado + despacho de e-mail institucional responsivo + WhatsApp (geral/setorial).');
   doc.listaItem('Botão "📬 Meus Avisos & Eventos": permite que qualquer membro consulte instantaneamente na mensagem efêmera apenas avisos e compromissos já enviados.');
 
   // =========================================================================
@@ -483,6 +484,8 @@ async function gerarDocumentacaoCompleta() {
       ['NOTION_ACTIVE_USER_ID', '00000000-0000-0000-...', 'UUID do usuário autenticado remetente das ações administrativas.'],
       ['CANAL_AVISOS_ID', '156... (Snowflake)', 'ID do canal oficial onde o painel de avisos e eventos é publicado.'],
       ['GOOGLE_CALENDAR_ID', 'primary ou email', 'ID da agenda institucional no Google Calendar para criação de eventos.'],
+      ['WAHA_BASE_URL / WAHA_SESSION', 'http://127.0.0.1:3001 / cyberguard', 'Endpoint local e sessão dedicada do WAHA para replicação no WhatsApp.'],
+      ['WAHA_AVISOS_TODOS_CHAT_ID', '<id-grupo>@g.us', 'JID do canal de Avisos da Comunidade CyberGuard no WhatsApp (escopo todos).'],
       ['CANAL_DUVIDAS_ID', '156... (Snowflake)', 'ID do canal oficial de atendimento e dúvidas fixadas.'],
       ['EMAIL_SUPORTE_ADMIN', 'exemplo@alunos.utfpr.edu.br', 'E-mail da coordenação para encaminhamento de protocolos #DUVIDA-XXXX.'],
       ['GEMINI_MODEL', 'gemini-3.6-flash', 'Modelo de inteligência artificial padrão (atualizado automaticamente em caso de indisponibilidade).'],

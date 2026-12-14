@@ -135,6 +135,20 @@ module.exports = {
   emailSuporteAdmin: process.env.EMAIL_SUPORTE_ADMIN || process.env.EMAIL_DESTINATARIOS || '',
   canalAvisosId: process.env.CANAL_AVISOS_ID || '',
   googleCalendarId: process.env.GOOGLE_CALENDAR_ID || 'primary',
+  waha: {
+    baseUrl: (process.env.WAHA_BASE_URL || '').replace(/\/+$/, ''),
+    apiKey: process.env.WAHA_API_KEY || '',
+    session: process.env.WAHA_SESSION || 'cyberguard',
+    avisosTodosChatId: process.env.WAHA_AVISOS_TODOS_CHAT_ID || '',
+    gruposSetores: (() => {
+      try {
+        return JSON.parse(process.env.WAHA_GRUPOS_SETORES_JSON || '{}');
+      } catch (err) {
+        console.error('WAHA_GRUPOS_SETORES_JSON no .env não é um JSON válido:', err.message);
+        return {};
+      }
+    })(),
+  },
   encurtador: {
     autoAtivo: process.env.ENCURTADOR_AUTO !== 'false',
     minTamanho: Math.max(15, parseInt(process.env.ENCURTADOR_MIN_TAMANHO || '28', 10) || 28),

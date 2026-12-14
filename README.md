@@ -158,7 +158,8 @@ Projetado para operar de ponta a ponta no servidor do Discord, o bot unifica a g
 - **Agendador Persistente & Gestão (`⏰ Envios Agendados`)**: Envios programados ficam salvos no PostgreSQL (`avisos_eventos`, `status = 'agendado'`) e são disparados automaticamente por cron a cada 1 minuto com reivindicação atômica (`FOR UPDATE SKIP LOCKED`) e confirmação por DM ao autor. Pelo botão `⏰ Envios Agendados`, líderes e RH podem listar, **disparar imediatamente**, **reagendar** ou **cancelar** envios pendentes.
 - **Segmentação Setorial e Tópicos Privados (`PrivateThread`)**: Comunicados específicos de um time geram automaticamente uma thread privada restrita no Discord, convidando apenas os membros do respectivo setor e blindando informações estratégicas.
 - **Agendamento no Google Calendar (API v3 & RFC 5545)**: Criação automática de eventos na agenda institucional (`GOOGLE_CALENDAR_ID`) e geração de convites universais iCalendar (`.ics`) anexados, permitindo confirmação de presença com um clique diretamente no Gmail, Outlook ou Apple Mail.
-- **Distribuição Multicanal Simultânea**: Publicação no tópico Discord + notificação privada e imediata por DM para cada participante + despacho de e-mail institucional responsivo em HTML.
+- **Replicação Automática no WhatsApp (WAHA — `src/wahaService.js`)**: Quando o destino for **Todos os Setores**, o comunicado/evento é replicado automaticamente no canal de **Avisos** da Comunidade CyberGuard (`WAHA_AVISOS_TODOS_CHAT_ID`); quando direcionado a um **Setor/Time específico**, resolve automaticamente o grupo correspondente a partir de `WHATSAPP_LINKS_AREA` (com cache e fallback em `WAHA_GRUPOS_SETORES_JSON`). Envios individuais permanecem estritamente privados no Discord, DM e E-mail.
+- **Distribuição Multicanal Simultânea**: Publicação no tópico Discord + notificação privada e imediata por DM para cada participante + despacho de e-mail institucional responsivo em HTML + publicação automática no WhatsApp (para avisos gerais e setoriais).
 - **Consulta Rápida do Membro**: Botão `📬 Meus Avisos & Eventos` para visualização privada de comunicados e compromissos já enviados (ocultando automaticamente itens ainda agendados).
 
 ---
@@ -368,6 +369,11 @@ flowchart TD
 | `AUTORES_ADVERTENCIA_IDS`| `3717...,7366...` | IDs dos líderes autorizados a emitir e julgar advertências |
 | `CANAL_AVISOS_ID` | `156...` | ID do canal oficial de avisos onde o painel de comunicados é publicado |
 | `GOOGLE_CALENDAR_ID` | `primary` | ID da agenda do Google Calendar para agendamento de eventos e reuniões |
+| `WAHA_BASE_URL` | `http://127.0.0.1:3001` | URL base da instância WAHA (WhatsApp HTTP API) local |
+| `WAHA_API_KEY` | `sua-chave-waha` | Chave de autenticação (`X-Api-Key`) do WAHA |
+| `WAHA_SESSION` | `cyberguard` | Nome da sessão dedicada no WAHA para envio dos comunicados |
+| `WAHA_AVISOS_TODOS_CHAT_ID` | `<id-grupo>@g.us` | JID do canal de Avisos da Comunidade CyberGuard no WhatsApp (para envios gerais) |
+| `WAHA_GRUPOS_SETORES_JSON` | `{"Líderes":"<id>@g.us"}` | Mapa JSON opcional de fallback de JIDs por setor (complementando `WHATSAPP_LINKS_AREA`) |
 | `CANAL_DUVIDAS_ID` | `156...` | ID do canal oficial de atendimento e dúvidas fixadas |
 | `EMAIL_SUPORTE_ADMIN` | `exemplo@alunos.utfpr.edu.br` | E-mail da liderança que recebe chamados com protocolo `#DUVIDA-XXXX` |
 | `EMAIL_TERMOS_DESTINATARIO`| `coordenacao@utfpr.edu.br` | Destinatário principal dos termos de voluntariado assinados |
