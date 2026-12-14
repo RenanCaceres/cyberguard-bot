@@ -227,6 +227,90 @@ function carregarImagensComBuffer(imagens = []) {
   return resultado;
 }
 
+function serializarConfirmacaoParaDb(confirmacao) {
+  return {
+    ownerId: confirmacao.ownerId,
+    guildId: confirmacao.guildId,
+    origemFluxo: confirmacao.origemFluxo,
+    enviarAviso: confirmacao.enviarAviso,
+    marcarEvento: confirmacao.marcarEvento,
+    escopo: confirmacao.escopo,
+    setorAlvo: confirmacao.setorAlvo,
+    destinatariosIds: confirmacao.destinatariosIds || [],
+    escopoLabel: confirmacao.escopoLabel,
+    totalDestinatarios: confirmacao.totalDestinatarios,
+    autorNome: confirmacao.autorNome,
+    aviso: confirmacao.aviso || null,
+    evento: confirmacao.evento
+      ? {
+          ...confirmacao.evento,
+          inicio: confirmacao.evento.inicio ? new Date(confirmacao.evento.inicio).toISOString() : null,
+          fim: confirmacao.evento.fim ? new Date(confirmacao.evento.fim).toISOString() : null,
+        }
+      : null,
+    imagens: Array.isArray(confirmacao.imagens) ? confirmacao.imagens : [],
+    criadoEm: confirmacao.criadoEm || Date.now(),
+  };
+}
+
+function hidratarConfirmacaoDoDb(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const ev = payload.evento
+    ? {
+        ...payload.evento,
+        inicio: payload.evento.inicio ? new Date(payload.evento.inicio) : null,
+        fim: payload.evento.fim ? new Date(payload.evento.fim) : null,
+      }
+    : null;
+  return {
+    ...payload,
+    evento: ev,
+    imagens: Array.isArray(payload.imagens) ? payload.imagens : [],
+    previewInteraction: null,
+    criadoEm: payload.criadoEm || Date.now(),
+  };
+}
+
+async function salvarConfirmacaoPersistente(confirmToken, confirmacao) {
+  confirmacao.criadoEm = Date.now();
+  enviosPendentesConfirmacao.set(confirmToken, confirmacao);
+  try {
+    await db.salvarRascunhoAviso(
+      confirmToken,
+      confirmacao.ownerId,
+      serializarConfirmacaoParaDb(confirmacao)
+    );
+  } catch (err) {
+    console.warn('[avisos] Falha ao persistir rascunho de prévia no banco:', err.message);
+  }
+}
+
+async function obterConfirmacaoPersistente(confirmToken) {
+  const emMemoria = enviosPendentesConfirmacao.get(confirmToken);
+  if (emMemoria) return emMemoria;
+  try {
+    const reg = await db.obterRascunhoAviso(confirmToken, 120);
+    if (!reg || !reg.payload) return null;
+    const hidratada = hidratarConfirmacaoDoDb(reg.payload);
+    if (hidratada) {
+      enviosPendentesConfirmacao.set(confirmToken, hidratada);
+    }
+    return hidratada;
+  } catch (err) {
+    console.warn('[avisos] Falha ao recuperar rascunho de prévia do banco:', err.message);
+    return null;
+  }
+}
+
+async function removerConfirmacaoPersistente(confirmToken) {
+  enviosPendentesConfirmacao.delete(confirmToken);
+  try {
+    await db.removerRascunhoAviso(confirmToken);
+  } catch (err) {
+    console.warn('[avisos] Falha ao remover rascunho de prévia do banco:', err.message);
+  }
+}
+
 function limparRascunhosAntigos() {
   const agora = Date.now();
   for (const [token, dados] of rascunhosPendentes.entries()) {
@@ -235,12 +319,19 @@ function limparRascunhosAntigos() {
     }
   }
   for (const [token, dados] of enviosPendentesConfirmacao.entries()) {
-    if (agora - dados.criadoEm > 30 * 60 * 1000) {
+    if (agora - dados.criadoEm > 120 * 60 * 1000) {
       removerArquivosImagens(dados.imagens);
       encerrarColetorImagemUsuario(dados.ownerId);
       enviosPendentesConfirmacao.delete(token);
     }
   }
+  db.limparRascunhosAvisoExpirados(120)
+    .then((expirados) => {
+      for (const p of expirados || []) {
+        if (p?.imagens) removerArquivosImagens(p.imagens);
+      }
+    })
+    .catch(() => {});
 }
 
 function normalizarTextoComparacao(str) {
@@ -746,11 +837,36 @@ function montarEmailHtml({
     : temEvento
       ? '📅 EVENTO AGENDADO • GOOGLE CALENDAR'
       : '📢 COMUNICADO OFICIAL';
-  const descricaoHtml = String(descricao || '')
+  const placeholdersLinks = [];
+  const criarTagLink = (urlRaw, labelEscapado = null) => {
+    const urlLimpa = String(urlRaw || '').replace(/[.,;:!?\)]+$/, '');
+    const sufixo = String(urlRaw || '').slice(urlLimpa.length);
+    const urlSegura = urlLimpa.replace(/"/g, '&quot;');
+    const texto = labelEscapado || urlLimpa;
+    const idx = placeholdersLinks.length;
+    placeholdersLinks.push(
+      `<a href="${urlSegura}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:underline;word-break:break-all;">${texto}</a>`
+    );
+    return `__CYBERGUARD_LINK_${idx}__${sufixo}`;
+  };
+
+  let descricaoHtml = String(descricao || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+    // Links markdown [rótulo](https://...)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s<>"]+)\)/gi, (_, rotulo, url) =>
+      criarTagLink(url, rotulo)
+    )
+    // URLs diretas https://... ou http://...
+    .replace(/(https?:\/\/[^\s<>"']+)/gi, (url) => criarTagLink(url))
+    // Negrito **texto** -> <strong>texto</strong>
+    .replace(/\*\*(.+?)\*\*/gs, '<strong>$1</strong>')
     .replace(/\r?\n/g, '<br/>');
+
+  for (let i = 0; i < placeholdersLinks.length; i++) {
+    descricaoHtml = descricaoHtml.replace(`__CYBERGUARD_LINK_${i}__`, placeholdersLinks[i]);
+  }
 
   const tituloEventoLinha =
     dadosEvento?.tituloEvento &&
@@ -1532,7 +1648,7 @@ function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
   }
 
   embed
-    .setFooter({ text: 'CyberGuard UTFPR • Escolha o momento do disparo (sessão válida por 30 min)' })
+    .setFooter({ text: 'CyberGuard UTFPR • Escolha o momento do disparo (prévia salva por 2h)' })
     .setTimestamp();
 
   // Linha 1: Checkbox cruzado (se veio de Aviso -> checkbox de Evento; se veio de Evento -> checkbox de Aviso)
@@ -2558,7 +2674,7 @@ async function handleAvisosInteraction(interaction) {
       previewInteraction: interaction,
       criadoEm: Date.now(),
     };
-    enviosPendentesConfirmacao.set(confirmToken, confirmacao);
+    await salvarConfirmacaoPersistente(confirmToken, confirmacao);
 
     return interaction.editReply(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
   }
@@ -2566,7 +2682,7 @@ async function handleAvisosInteraction(interaction) {
   // 6B. Checkbox (a partir de Aviso): Marcar / Editar evento no Google Calendar
   if (interaction.isButton() && interaction.customId.startsWith('avisos_toggle_evento_')) {
     const confirmToken = interaction.customId.slice('avisos_toggle_evento_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -2591,7 +2707,7 @@ async function handleAvisosInteraction(interaction) {
   // 6C. Checkbox (a partir de Aviso): Desmarcar evento no Google Calendar
   if (interaction.isButton() && interaction.customId.startsWith('avisos_remover_evento_')) {
     const confirmToken = interaction.customId.slice('avisos_remover_evento_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -2611,7 +2727,8 @@ async function handleAvisosInteraction(interaction) {
 
     confirmacao.marcarEvento = false;
     confirmacao.evento = null;
-    confirmacao.criadoEm = Date.now();
+    confirmacao.previewInteraction = interaction;
+    await salvarConfirmacaoPersistente(confirmToken, confirmacao);
     await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
     return true;
   }
@@ -2619,7 +2736,7 @@ async function handleAvisosInteraction(interaction) {
   // 6D. Submissão do Modal de Vincular Evento (dentro de um Aviso)
   if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_vincular_evento_')) {
     const confirmToken = interaction.customId.slice('modal_avisos_vincular_evento_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -2669,7 +2786,8 @@ async function handleAvisosInteraction(interaction) {
       horarioInputOriginal: horarioInput,
       local: localInput,
     };
-    confirmacao.criadoEm = Date.now();
+    confirmacao.previewInteraction = interaction;
+    await salvarConfirmacaoPersistente(confirmToken, confirmacao);
 
     if (interaction.isFromMessage()) {
       await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
@@ -2685,7 +2803,7 @@ async function handleAvisosInteraction(interaction) {
   // 6E. Checkbox (a partir de Evento): Também enviar aviso / Editar aviso
   if (interaction.isButton() && interaction.customId.startsWith('avisos_toggle_aviso_')) {
     const confirmToken = interaction.customId.slice('avisos_toggle_aviso_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -2710,7 +2828,7 @@ async function handleAvisosInteraction(interaction) {
   // 6F. Checkbox (a partir de Evento): Desmarcar envio de aviso
   if (interaction.isButton() && interaction.customId.startsWith('avisos_remover_aviso_')) {
     const confirmToken = interaction.customId.slice('avisos_remover_aviso_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -2734,7 +2852,7 @@ async function handleAvisosInteraction(interaction) {
     confirmacao.enviarAviso = false;
     confirmacao.aviso = null;
     confirmacao.previewInteraction = interaction;
-    confirmacao.criadoEm = Date.now();
+    await salvarConfirmacaoPersistente(confirmToken, confirmacao);
     await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
     return true;
   }
@@ -2742,7 +2860,7 @@ async function handleAvisosInteraction(interaction) {
   // 6G. Submissão do Modal de Vincular Aviso (dentro de um Evento)
   if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_vincular_aviso_')) {
     const confirmToken = interaction.customId.slice('modal_avisos_vincular_aviso_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -2765,7 +2883,8 @@ async function handleAvisosInteraction(interaction) {
 
     confirmacao.enviarAviso = true;
     confirmacao.aviso = { titulo: tituloAv, descricao: corpoAv };
-    confirmacao.criadoEm = Date.now();
+    confirmacao.previewInteraction = interaction;
+    await salvarConfirmacaoPersistente(confirmToken, confirmacao);
 
     if (interaction.isFromMessage()) {
       await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
@@ -2781,7 +2900,7 @@ async function handleAvisosInteraction(interaction) {
   // 6H. Botão: Anexar Imagem (abre coleta na DM privada; fallback para Modal de URL se DM fechada)
   if (interaction.isButton() && interaction.customId.startsWith('avisos_anexar_imagem_')) {
     const confirmToken = interaction.customId.slice('avisos_anexar_imagem_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -2837,7 +2956,7 @@ async function handleAvisosInteraction(interaction) {
       coletoresImagemAtivos.set(String(interaction.user.id), { coletor, confirmToken });
 
       coletor.on('collect', async (msg) => {
-        const atual = enviosPendentesConfirmacao.get(confirmToken);
+        const atual = await obterConfirmacaoPersistente(confirmToken);
         if (!atual) {
           coletor.stop('expirado');
           return;
@@ -2884,7 +3003,7 @@ async function handleAvisosInteraction(interaction) {
         }
 
         if (adicionadas > 0) {
-          atual.criadoEm = Date.now();
+          await salvarConfirmacaoPersistente(confirmToken, atual);
           if (atual.previewInteraction) {
             await atual.previewInteraction
               .editReply(montarPreviaConfirmacaoEnvio(confirmToken, atual))
@@ -2943,7 +3062,7 @@ async function handleAvisosInteraction(interaction) {
   // 6I. Fallback Modal: Anexar Imagem via URL
   if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_imagem_url_')) {
     const confirmToken = interaction.customId.slice('modal_avisos_imagem_url_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao || confirmacao.ownerId !== interaction.user.id) {
       await interaction.reply({ content: '⚠️ Esta prévia expirou.', ephemeral: true });
@@ -2959,7 +3078,8 @@ async function handleAvisosInteraction(interaction) {
 
     if (!Array.isArray(confirmacao.imagens)) confirmacao.imagens = [];
     confirmacao.imagens.push(resDown.imagem);
-    confirmacao.criadoEm = Date.now();
+    confirmacao.previewInteraction = interaction;
+    await salvarConfirmacaoPersistente(confirmToken, confirmacao);
 
     if (interaction.isFromMessage()) {
       await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
@@ -2972,7 +3092,7 @@ async function handleAvisosInteraction(interaction) {
   // 6J. Botão: Remover Imagens da prévia
   if (interaction.isButton() && interaction.customId.startsWith('avisos_remover_imagens_')) {
     const confirmToken = interaction.customId.slice('avisos_remover_imagens_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao || confirmacao.ownerId !== interaction.user.id) {
       await interaction.reply({ content: '⚠️ Esta prévia já foi processada ou expirou.', ephemeral: true });
@@ -2983,7 +3103,7 @@ async function handleAvisosInteraction(interaction) {
     removerArquivosImagens(confirmacao.imagens);
     confirmacao.imagens = [];
     confirmacao.previewInteraction = interaction;
-    confirmacao.criadoEm = Date.now();
+    await salvarConfirmacaoPersistente(confirmToken, confirmacao);
 
     await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
     return true;
@@ -2992,7 +3112,7 @@ async function handleAvisosInteraction(interaction) {
   // 7. Botão: Enviar Agora (da prévia de confirmação)
   if (interaction.isButton() && interaction.customId.startsWith('avisos_confirmar_agora_')) {
     const confirmToken = interaction.customId.slice('avisos_confirmar_agora_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -3011,7 +3131,7 @@ async function handleAvisosInteraction(interaction) {
     }
 
     encerrarColetorImagemUsuario(interaction.user.id);
-    enviosPendentesConfirmacao.delete(confirmToken);
+    await removerConfirmacaoPersistente(confirmToken);
 
     const { enviarAviso, marcarEvento } = confirmacao;
     const msgProgresso =
@@ -3111,7 +3231,7 @@ async function handleAvisosInteraction(interaction) {
   // 8. Botão: Agendar Envio (da prévia de confirmação) -> abre Modal de Data e Horário
   if (interaction.isButton() && interaction.customId.startsWith('avisos_confirmar_agendar_')) {
     const confirmToken = interaction.customId.slice('avisos_confirmar_agendar_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -3139,7 +3259,7 @@ async function handleAvisosInteraction(interaction) {
   // 9. Botão: Cancelar (da prévia de confirmação)
   if (interaction.isButton() && interaction.customId.startsWith('avisos_confirmar_cancelar_')) {
     const confirmToken = interaction.customId.slice('avisos_confirmar_cancelar_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (confirmacao && confirmacao.ownerId !== interaction.user.id) {
       await interaction.reply({
@@ -3151,7 +3271,7 @@ async function handleAvisosInteraction(interaction) {
 
     encerrarColetorImagemUsuario(interaction.user.id);
     if (confirmacao) removerArquivosImagens(confirmacao.imagens);
-    enviosPendentesConfirmacao.delete(confirmToken);
+    await removerConfirmacaoPersistente(confirmToken);
     await interaction.update({
       content: '🗑️ Envio cancelado. Nenhum aviso, evento ou e-mail foi disparado.',
       embeds: [],
@@ -3165,7 +3285,7 @@ async function handleAvisosInteraction(interaction) {
   // 10. Submissão do Modal de Agendamento (salva no PostgreSQL com status = 'agendado')
   if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_agendar_')) {
     const confirmToken = interaction.customId.slice('modal_avisos_agendar_'.length);
-    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+    const confirmacao = await obterConfirmacaoPersistente(confirmToken);
 
     if (!confirmacao) {
       await interaction.reply({
@@ -3198,7 +3318,7 @@ async function handleAvisosInteraction(interaction) {
     }
 
     encerrarColetorImagemUsuario(interaction.user.id);
-    enviosPendentesConfirmacao.delete(confirmToken);
+    await removerConfirmacaoPersistente(confirmToken);
 
     if (interaction.isFromMessage()) {
       await interaction.deferUpdate();

@@ -311,6 +311,15 @@ async function initSchema() {
   await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS titulo_evento TEXT');
   await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS descricao_evento TEXT');
   await pool.query("ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS imagens_paths JSONB NOT NULL DEFAULT '[]'::jsonb");
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS avisos_rascunhos (
+      token TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      payload JSONB NOT NULL,
+      criado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+      atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
   await pool.query(
     "CREATE INDEX IF NOT EXISTS idx_avisos_eventos_agendados ON avisos_eventos (status, agendado_para) WHERE status = 'agendado'"
   );
@@ -1251,6 +1260,41 @@ async function reagendarAvisoEvento(id, novaDataAgendamento) {
   return rows[0] || null;
 }
 
+async function salvarRascunhoAviso(token, ownerId, payload) {
+  await pool.query(
+    `INSERT INTO avisos_rascunhos (token, owner_id, payload, criado_em, atualizado_em)
+     VALUES ($1, $2, $3::jsonb, now(), now())
+     ON CONFLICT (token) DO UPDATE
+     SET payload = EXCLUDED.payload, atualizado_em = now()`,
+    [String(token), String(ownerId), JSON.stringify(payload)]
+  );
+}
+
+async function obterRascunhoAviso(token, ttlMinutos = 120) {
+  const { rows } = await pool.query(
+    `SELECT token, owner_id, payload, criado_em, atualizado_em
+     FROM avisos_rascunhos
+     WHERE token = $1
+       AND atualizado_em >= now() - ($2::int * interval '1 minute')`,
+    [String(token), Number(ttlMinutos)]
+  );
+  return rows[0] || null;
+}
+
+async function removerRascunhoAviso(token) {
+  await pool.query('DELETE FROM avisos_rascunhos WHERE token = $1', [String(token)]);
+}
+
+async function limparRascunhosAvisoExpirados(ttlMinutos = 120) {
+  const { rows } = await pool.query(
+    `DELETE FROM avisos_rascunhos
+     WHERE atualizado_em < now() - ($1::int * interval '1 minute')
+     RETURNING payload`,
+    [Number(ttlMinutos)]
+  );
+  return rows.map((r) => r.payload);
+}
+
 // --- Funções de Renovação Semestral de Termo (6 Meses) ---
 
 async function registrarAssinaturaTermo(discordId, dataAssinatura = new Date(), caminhoArquivo = null) {
@@ -1443,6 +1487,10 @@ module.exports = {
   marcarFalhaEnvioAvisoEvento,
   cancelarAvisoEventoAgendado,
   reagendarAvisoEvento,
+  salvarRascunhoAviso,
+  obterRascunhoAviso,
+  removerRascunhoAviso,
+  limparRascunhosAvisoExpirados,
   // renovação de termo (6 meses)
   registrarAssinaturaTermo,
   listarMembrosParaRenovacaoTermo,
