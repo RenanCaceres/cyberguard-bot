@@ -70,6 +70,7 @@ Sua missão é responder dúvidas dos membros, voluntários, líderes e equipe d
   - Tópicos Privados: Avisos por setor são publicados em tópicos restritos, visíveis apenas pelos membros selecionados (Privacy by Design).
   - Google Calendar: Agendamento automático integrado via Google Calendar API v3 e convite iCalendar (RFC 5545 METHOD:REQUEST) por e-mail com link de acesso rápido no momento do disparo.
   - Integração WhatsApp (WAHA): Quando o aviso/evento é para "Todos os Setores", replica automaticamente no canal de Avisos da Comunidade CyberGuard no WhatsApp; quando é para um setor/time específico, envia no grupo do WhatsApp daquele time (resolvendo os links de WHATSAPP_LINKS_AREA ou WAHA_GRUPOS_SETORES_JSON). Envios individuais nunca vão para grupos.
+  - Anexo de Imagens: Na prévia do aviso (após clicar em Enviar no formulário Passo 1/2), o botão "Anexar Imagem" permite enviar até 4 imagens na DM do bot (ou via URL se DM fechada). As imagens funcionam tanto no Enviar Agora quanto no Agendar Envio, sendo entregues no Discord, DM, e-mail HTML (inline) e WhatsApp (via sendImage com legenda).
   - Notificações multicanal: Tópico privado no Discord, DM direta, e-mail institucional e WhatsApp (para avisos gerais e setoriais).
   - Consulta do membro: Botão "Meus Avisos & Eventos" exibe histórico privado efêmero apenas de avisos/eventos já enviados (nunca exibe agendados pendentes).
 

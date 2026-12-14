@@ -310,6 +310,7 @@ async function initSchema() {
   await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS marcar_evento BOOLEAN NOT NULL DEFAULT false');
   await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS titulo_evento TEXT');
   await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS descricao_evento TEXT');
+  await pool.query("ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS imagens_paths JSONB NOT NULL DEFAULT '[]'::jsonb");
   await pool.query(
     "CREATE INDEX IF NOT EXISTS idx_avisos_eventos_agendados ON avisos_eventos (status, agendado_para) WHERE status = 'agendado'"
   );
@@ -1066,13 +1067,14 @@ async function criarAvisoOuEvento({
   marcarEvento = undefined,
   tituloEvento = null,
   descricaoEvento = null,
+  imagensPaths = [],
 }) {
   const enviadoEmFinal = enviadoEm !== undefined ? enviadoEm : status === 'enviado' ? new Date() : null;
   const marcarEventoFinal = marcarEvento !== undefined ? Boolean(marcarEvento) : tipo === 'evento';
   const { rows } = await pool.query(
     `INSERT INTO avisos_eventos
-      (tipo, escopo, setor_alvo, destinatarios_ids, titulo, descricao, data_inicio, data_fim, local_evento, calendar_event_id, calendar_link, thread_id, autor_id, autor_nome, emails_enviados, status, agendado_para, enviado_em, guild_id, enviar_aviso, marcar_evento, titulo_evento, descricao_evento)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      (tipo, escopo, setor_alvo, destinatarios_ids, titulo, descricao, data_inicio, data_fim, local_evento, calendar_event_id, calendar_link, thread_id, autor_id, autor_nome, emails_enviados, status, agendado_para, enviado_em, guild_id, enviar_aviso, marcar_evento, titulo_evento, descricao_evento, imagens_paths)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24::jsonb)
      RETURNING *`,
     [
       tipo,
@@ -1098,6 +1100,7 @@ async function criarAvisoOuEvento({
       marcarEventoFinal,
       tituloEvento,
       descricaoEvento,
+      JSON.stringify(Array.isArray(imagensPaths) ? imagensPaths : []),
     ]
   );
   return rows[0];

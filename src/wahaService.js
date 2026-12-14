@@ -10,6 +10,7 @@
  *  - Escopo "individual": não envia em grupos públicos/setoriais, mantendo a privacidade no Discord/DM/E-mail.
  */
 
+const fs = require('fs');
 const config = require('./config');
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 horas
@@ -328,7 +329,40 @@ async function enviarTextoWhatsApp(chatId, text) {
 }
 
 /**
- * Pipeline completo e tolerante a falhas para replicar um Aviso ou Evento no WhatsApp.
+ * Envia uma imagem com legenda opcional via WAHA POST /api/sendImage (base64).
+ */
+async function enviarImagemWhatsApp(chatId, { caminho, mimetype = 'image/jpeg', filename = 'imagem.jpg', caption = '' }) {
+  const { baseUrl, session } = config.waha;
+  const buf = fs.readFileSync(caminho);
+  const dataBase64 = buf.toString('base64');
+
+  const res = await fetch(`${baseUrl}/api/sendImage`, {
+    method: 'POST',
+    headers: headersWaha(),
+    body: JSON.stringify({
+      session,
+      chatId,
+      file: {
+        mimetype,
+        filename,
+        data: dataBase64,
+      },
+      caption,
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => '');
+    throw new Error(`WAHA sendImage retornou HTTP ${res.status}: ${errTxt.slice(0, 200)}`);
+  }
+
+  return res.json().catch(() => ({ ok: true }));
+}
+
+/**
+ * Pipeline completo e tolerante a falhas para replicar um Aviso ou Evento no WhatsApp
+ * (com suporte a envio nativo de imagem + legenda via sendImage quando houver anexos).
  * Jamais lança exceção não tratada para não interromper a entrega no Discord/DM/E-mail.
  */
 async function enviarAvisoOuEventoWhatsApp({
@@ -340,6 +374,7 @@ async function enviarAvisoOuEventoWhatsApp({
   escopoLabel,
   autorNome,
   dadosEvento = null,
+  imagens = [],
 }) {
   if (!estaConfiguradoWaha()) {
     return { enviado: false, ignorado: true, motivo: 'WAHA não configurado.' };
@@ -381,9 +416,33 @@ async function enviarAvisoOuEventoWhatsApp({
       dadosEvento,
     });
 
-    await enviarTextoWhatsApp(destino.chatId, texto);
+    const imagensValidas = (Array.isArray(imagens) ? imagens : []).filter(
+      (img) => img && img.caminho && fs.existsSync(img.caminho)
+    );
+
+    if (imagensValidas.length > 0) {
+      // Primeira imagem vai com o texto completo do aviso como legenda
+      await enviarImagemWhatsApp(destino.chatId, {
+        caminho: imagensValidas[0].caminho,
+        mimetype: imagensValidas[0].mimetype || 'image/jpeg',
+        filename: imagensValidas[0].filename || 'imagem.jpg',
+        caption: texto,
+      });
+      // Eventuais imagens extras (2ª em diante) vão logo em seguida
+      for (let i = 1; i < imagensValidas.length; i++) {
+        await enviarImagemWhatsApp(destino.chatId, {
+          caminho: imagensValidas[i].caminho,
+          mimetype: imagensValidas[i].mimetype || 'image/jpeg',
+          filename: imagensValidas[i].filename || `imagem_${i + 1}.jpg`,
+          caption: '',
+        });
+      }
+    } else {
+      await enviarTextoWhatsApp(destino.chatId, texto);
+    }
+
     console.log(
-      `[wahaService] ${tipo === 'evento' ? 'Evento' : 'Aviso'} "${titulo}" enviado no WhatsApp (${destino.nomeDestino}).`
+      `[wahaService] ${tipo === 'evento' ? 'Evento' : 'Aviso'} "${titulo}" enviado no WhatsApp (${destino.nomeDestino} | imagens: ${imagensValidas.length}).`
     );
 
     return {
@@ -392,6 +451,7 @@ async function enviarAvisoOuEventoWhatsApp({
       chatId: destino.chatId,
       nomeDestino: destino.nomeDestino,
       origem: destino.origem,
+      imagensEnviadas: imagensValidas.length,
     };
   } catch (err) {
     console.error('[wahaService] Erro ao enviar comunicado no WhatsApp:', err.message);
@@ -412,5 +472,6 @@ module.exports = {
   descreverDestinoWhatsAppPreview,
   formatarMensagemWhatsApp,
   enviarTextoWhatsApp,
+  enviarImagemWhatsApp,
   enviarAvisoOuEventoWhatsApp,
 };

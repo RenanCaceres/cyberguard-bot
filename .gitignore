@@ -10,6 +10,7 @@ tmp/
 # dados pessoais / gerados em runtime
 temp/
 backups-reuniao/
+uploads-avisos/
 membros_atuais.csv
 seed_cadastro_legado.sql
 

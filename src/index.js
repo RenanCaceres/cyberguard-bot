@@ -504,6 +504,9 @@ client.on('messageCreate', async (message) => {
 
   // Atendimento a pedidos de ajuda em Mensagens Diretas (DM)
   if (message.channel.type === 1) { // 1 = DM
+    if (avisos.estaAnexandoImagem(message.author.id)) {
+      return;
+    }
     const mencaoBot = Boolean(client.user && message.mentions.has(client.user));
     if (ehComandoAjuda(message.content) || mencaoBot) {
       const { estaEnviandoPrints } = require('./suporteDuvidas');

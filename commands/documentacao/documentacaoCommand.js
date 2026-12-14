@@ -161,6 +161,7 @@ const MODULOS = {
       '• **Privacidade por Setor:** Comunicados segmentados em tópicos privados restritos (PrivateThread).',
       '• **Google Calendar:** Agendamento automático com convite RFC 5545 (METHOD:REQUEST) no momento do disparo.',
       '• **Integração WhatsApp (WAHA):** Envios para Todos os Setores vão para o canal de Avisos da Comunidade; envios para um time vão para o grupo WhatsApp daquele setor (via WHATSAPP_LINKS_AREA).',
+      '• **Anexo de Imagens:** Botão Anexar Imagem na prévia (até 4 imagens via DM privada), entregue no Discord, DM, e-mail (CID) e WhatsApp (sendImage com legenda).',
       '• **Distribuição Multicanal:** Tópico no Discord, DM privada, e-mail institucional e WhatsApp.',
       '• **Meus Avisos & Eventos:** Consulta rápida e confidencial apenas de itens já enviados.',
     ],

@@ -1,6 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const {
   EmbedBuilder,
   ActionRowBuilder,
@@ -11,10 +13,23 @@ const {
   TextInputStyle,
   StringSelectMenuBuilder,
   UserSelectMenuBuilder,
+  AttachmentBuilder,
   ChannelType,
   ThreadAutoArchiveDuration,
   PermissionFlagsBits,
 } = require('discord.js');
+const { extrairAnexosMensagem } = require('./recepcaoTermo');
+
+const DIR_UPLOADS_AVISOS = path.join(__dirname, '..', 'uploads-avisos');
+const MAX_IMAGENS_AVISO = 4;
+const MAX_BYTES_IMAGEM = 8 * 1024 * 1024; // 8 MB
+const EXT_POR_MIME = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
 const cron = require('node-cron');
 const nodemailer = require('nodemailer');
 const config = require('./config');
@@ -69,9 +84,148 @@ const transporter = nodemailer.createTransport({
 const rascunhosPendentes = new Map();
 // Armazena envios preenchidos aguardando escolha: Enviar Agora ou Agendar Envio
 const enviosPendentesConfirmacao = new Map();
+// Rastreia usuários atualmente enviando imagem na DM para anexar a um aviso
+const coletoresImagemAtivos = new Map();
 
 let cronAvisosAgendadosIniciado = false;
 let processandoAvisosAgendados = false;
+
+function estaAnexandoImagem(userId) {
+  return coletoresImagemAtivos.has(String(userId));
+}
+
+function encerrarColetorImagemUsuario(userId) {
+  const uid = String(userId);
+  const ativo = coletoresImagemAtivos.get(uid);
+  if (ativo) {
+    coletoresImagemAtivos.delete(uid);
+    try {
+      ativo.coletor.stop('encerrado');
+    } catch {}
+  }
+}
+
+function removerArquivosImagens(imagens = []) {
+  if (!Array.isArray(imagens)) return;
+  const raizResolvida = path.resolve(DIR_UPLOADS_AVISOS);
+  for (const img of imagens) {
+    const caminho = typeof img === 'string' ? img : img?.caminho;
+    if (!caminho) continue;
+    try {
+      const resolvido = path.resolve(caminho);
+      if (resolvido.startsWith(raizResolvida + path.sep) && fs.existsSync(resolvido)) {
+        fs.unlinkSync(resolvido);
+      }
+    } catch (err) {
+      console.warn('[avisos] Falha ao remover imagem temporária:', err.message);
+    }
+  }
+}
+
+function inferirMimetypeImagem(contentType = '', nomeOuUrl = '') {
+  const ctLimpo = String(contentType || '').split(';')[0].trim().toLowerCase();
+  if (EXT_POR_MIME[ctLimpo]) return ctLimpo === 'image/jpg' ? 'image/jpeg' : ctLimpo;
+  const limpo = String(nomeOuUrl || '').split('?')[0].toLowerCase();
+  if (limpo.endsWith('.png')) return 'image/png';
+  if (limpo.endsWith('.jpg') || limpo.endsWith('.jpeg')) return 'image/jpeg';
+  if (limpo.endsWith('.webp')) return 'image/webp';
+  if (limpo.endsWith('.gif')) return 'image/gif';
+  return null;
+}
+
+function urlPublicaSegura(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '::1' ||
+      h.startsWith('10.') ||
+      h.startsWith('192.168.') ||
+      /^172.(1[6-9]|2d|3[01])./.test(h) ||
+      h.endsWith('.local')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function baixarESalvarImagemLocal(url, { nomeOriginal = 'imagem', contentType = '' } = {}, prefixo = 'aviso') {
+  if (!urlPublicaSegura(url)) {
+    return { ok: false, erro: 'URL de imagem inválida ou bloqueada por segurança.' };
+  }
+
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) {
+      return { ok: false, erro: `Não foi possível baixar a imagem (HTTP ${res.status}).` };
+    }
+
+    const headerCt = res.headers.get('content-type') || contentType;
+    const mimetype = inferirMimetypeImagem(headerCt, nomeOriginal || url);
+    if (!mimetype) {
+      return {
+        ok: false,
+        erro: 'Arquivo não é uma imagem suportada. Envie **PNG, JPG, WEBP ou GIF**.',
+      };
+    }
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      return { ok: false, erro: 'A imagem recebida está vazia.' };
+    }
+    if (buf.length > MAX_BYTES_IMAGEM) {
+      return { ok: false, erro: 'A imagem excede o limite de **8 MB**.' };
+    }
+
+    fs.mkdirSync(DIR_UPLOADS_AVISOS, { recursive: true });
+    const ext = EXT_POR_MIME[mimetype] || 'jpg';
+    const nomeUnico = `${prefixo}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    const caminho = path.join(DIR_UPLOADS_AVISOS, nomeUnico);
+    fs.writeFileSync(caminho, buf);
+
+    return {
+      ok: true,
+      imagem: {
+        filename: nomeUnico,
+        caminho,
+        mimetype,
+        tamanho: buf.length,
+      },
+    };
+  } catch (err) {
+    return { ok: false, erro: `Erro ao processar a imagem: ${err.message}` };
+  }
+}
+
+function carregarImagensComBuffer(imagens = []) {
+  const resultado = [];
+  if (!Array.isArray(imagens)) return resultado;
+  for (let i = 0; i < imagens.length; i++) {
+    const item = imagens[i];
+    if (!item || !item.caminho || !fs.existsSync(item.caminho)) continue;
+    try {
+      const buffer = fs.readFileSync(item.caminho);
+      const mimetype = item.mimetype || inferirMimetypeImagem('', item.filename || item.caminho) || 'image/jpeg';
+      const ext = EXT_POR_MIME[mimetype] || 'jpg';
+      const filename = item.filename || `imagem_${i + 1}.${ext}`;
+      resultado.push({
+        filename,
+        caminho: item.caminho,
+        mimetype,
+        buffer,
+      });
+    } catch (err) {
+      console.warn('[avisos] Não foi possível ler imagem salva:', err.message);
+    }
+  }
+  return resultado;
+}
 
 function limparRascunhosAntigos() {
   const agora = Date.now();
@@ -82,6 +236,8 @@ function limparRascunhosAntigos() {
   }
   for (const [token, dados] of enviosPendentesConfirmacao.entries()) {
     if (agora - dados.criadoEm > 30 * 60 * 1000) {
+      removerArquivosImagens(dados.imagens);
+      encerrarColetorImagemUsuario(dados.ownerId);
       enviosPendentesConfirmacao.delete(token);
     }
   }
@@ -326,7 +482,7 @@ function montarPainelAvisos() {
         'direcionados exclusivamente às equipes ou integrantes selecionados.\n\n' +
         '### 🧭 Como funciona?\n' +
         '📢 **Enviar Aviso**\n' +
-        'Cria um comunicado (tópico privado neste canal, DM, E-mail e WhatsApp) com opção de **marcar um evento no Google Calendar junto** e escolher **🚀 Enviar Agora** ou **⏰ Agendar Envio**.\n\n' +
+        'Cria um comunicado (tópico privado, DM, E-mail e WhatsApp) com suporte a **🖼️ imagens anexadas**, opção de **marcar evento no Google Calendar junto** e escolha entre **🚀 Enviar Agora** ou **⏰ Agendar Envio**.\n\n' +
         '📅 **Marcar Evento (Google Calendar)**\n' +
         'Agenda reuniões, treinamentos ou entregas diretamente no **Google Calendar** (API + convite `.ics` por e-mail), com opção de **também enviar um aviso** (Discord, DM e WhatsApp) e escolher **🚀 Enviar Agora** ou **⏰ Agendar Envio**.\n\n' +
         '⏰ **Envios Agendados**\n' +
@@ -480,7 +636,7 @@ async function exibirModalParaRascunho(interaction, dadosRascunho) {
   if (dadosRascunho.tipo === 'aviso') {
     const modal = new ModalBuilder()
       .setCustomId(`modal_avisos_enviar_aviso_${token}`)
-      .setTitle(`📢 Aviso • ${dadosRascunho.resumoAlvo.slice(0, 32)}`);
+      .setTitle(`📢 Passo 1/2 • ${dadosRascunho.resumoAlvo.slice(0, 27)}`);
 
     const inputTitulo = new TextInputBuilder()
       .setCustomId('input_aviso_titulo')
@@ -511,7 +667,7 @@ async function exibirModalParaRascunho(interaction, dadosRascunho) {
   // Modal de Evento (Google Calendar)
   const modal = new ModalBuilder()
     .setCustomId(`modal_avisos_enviar_evento_${token}`)
-    .setTitle(`📅 Evento • ${dadosRascunho.resumoAlvo.slice(0, 31)}`);
+    .setTitle(`📅 Passo 1/2 • ${dadosRascunho.resumoAlvo.slice(0, 27)}`);
 
   const inputTitulo = new TextInputBuilder()
     .setCustomId('input_evento_titulo')
@@ -580,6 +736,7 @@ function montarEmailHtml({
   nomeDestinatario,
   dadosEvento = null,
   enviarAviso = true,
+  qtdImagensCid = 0,
 }) {
   const temEvento = Boolean(dadosEvento);
   const combinado = Boolean(enviarAviso && temEvento);
@@ -650,6 +807,7 @@ function montarEmailHtml({
         <strong>Enviado por:</strong> ${autorNome}
       </div>
       ${blocoEventoHtml}
+      ${qtdImagensCid > 0 ? Array.from({ length: qtdImagensCid }, (_, idx) => `<div style="margin:16px 0;text-align:center;"><img src="cid:aviso-img-${idx}" alt="Imagem do comunicado" style="max-width:100%;height:auto;border-radius:10px;border:1px solid #e2e8f0;"/></div>`).join('') : ''}
       <div style="font-size:15px;line-height:1.65;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:16px;">
         ${descricaoHtml}
       </div>
@@ -676,6 +834,7 @@ async function dispararEmailsDestinatarios({
   destinatarios,
   dadosEvento = null,
   enviarAviso = true,
+  imagensComBuffer = [],
 }) {
   if (!config.smtp.host || !config.smtp.user) {
     console.warn('[avisos] SMTP não configurado. Envio de e-mails ignorado.');
@@ -703,6 +862,7 @@ async function dispararEmailsDestinatarios({
           nomeDestinatario: dest.nome,
           dadosEvento,
           enviarAviso,
+          qtdImagensCid: imagensComBuffer.length,
         });
 
         const cabecalhoTxt = combinado
@@ -738,6 +898,15 @@ async function dispararEmailsDestinatarios({
           subject,
           text: textoSimples,
           html,
+          attachments:
+            imagensComBuffer.length > 0
+              ? imagensComBuffer.map((img, idx) => ({
+                  filename: img.filename,
+                  content: img.buffer,
+                  contentType: img.mimetype,
+                  cid: `aviso-img-${idx}`,
+                }))
+              : undefined,
         };
 
         if (temEvento && dadosEvento) {
@@ -788,6 +957,7 @@ async function publicarNoCanalAvisosRestrito({
   embed,
   destinatarios,
   nomeTopico,
+  imagensComBuffer = [],
 }) {
   const canalId = config.canalAvisosId;
   if (!canalId) return null;
@@ -820,9 +990,11 @@ async function publicarNoCanalAvisosRestrito({
         ? mencoes.join(' ')
         : `${mencoes.slice(0, 25).join(' ')} (+${mencoes.length - 25} membros)`;
 
+    const files = imagensComBuffer.map((img) => new AttachmentBuilder(img.buffer, { name: img.filename }));
     await thread.send({
       content: `🔔 **Destinatários autorizados:** ${textoMencoes}`,
       embeds: [embed],
+      files,
     });
 
     return thread;
@@ -866,7 +1038,8 @@ async function iniciarSelecaoDestinatarios(interaction, tipo) {
         'Você possui permissão de **Acesso Geral (RH / Presidência)**.\n\n' +
           'Escolha abaixo para quem deseja enviar:\n' +
           '• **Menu 1 (Por Escopo / Setor):** Selecione **Todos os Setores** ou um **Setor Específico**.\n' +
-          '• **Menu 2 (Individualmente):** Selecione **1 ou mais integrantes** diretamente.'
+          '• **Menu 2 (Individualmente):** Selecione **1 ou mais integrantes** diretamente.\n\n' +
+          '💡 *Ao preencher o formulário a seguir e clicar em **Enviar**, nada é disparado ainda: você verá a **prévia** para **anexar imagem**, **vincular evento/aviso** e escolher **🚀 Enviar Agora** ou **⏰ Agendar Envio**.*'
       );
 
     const selectEscopo = new StringSelectMenuBuilder()
@@ -927,7 +1100,8 @@ async function iniciarSelecaoDestinatarios(interaction, tipo) {
       `Setor(es) sob sua liderança: **${setoresDoLider.join(', ')}**\n\n` +
         'Escolha como deseja direcionar:\n' +
         '• **Para todo o seu setor:** Clique no botão do setor abaixo.\n' +
-        '• **Individualmente:** Selecione 1 ou mais membros do seu setor na lista abaixo.'
+        '• **Individualmente:** Selecione 1 ou mais membros do seu setor na lista abaixo.\n\n' +
+        '💡 *Ao enviar o formulário, nada é disparado ainda: você verá a **prévia** para **anexar imagem**, **vincular evento/aviso** e escolher **🚀 Enviar Agora** ou **⏰ Agendar Envio**.*'
     );
 
   const componentes = [];
@@ -1290,6 +1464,9 @@ function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
       inline: false,
     });
 
+  const imagensPreview = enviarAviso ? carregarImagensComBuffer(confirmacao.imagens || []) : [];
+  const filesPreview = [];
+
   if (enviarAviso && confirmacao.aviso) {
     const previewWa = descreverDestinoWhatsAppPreview({
       escopo: confirmacao.escopo,
@@ -1312,6 +1489,16 @@ function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
       { name: '📢 Título do Aviso', value: confirmacao.aviso.titulo.slice(0, 256), inline: false },
       { name: '📄 Corpo do Aviso', value: previaCorpo || '—', inline: false }
     );
+
+    if (imagensPreview.length > 0) {
+      embed.addFields({
+        name: '🖼️ Imagens Anexadas',
+        value: `${imagensPreview.length}/${MAX_IMAGENS_AVISO} imagem(ns) pronta(s) para envio no Discord, DM, E-mail e WhatsApp.`,
+        inline: false,
+      });
+      embed.setImage(`attachment://${imagensPreview[0].filename}`);
+      filesPreview.push(new AttachmentBuilder(imagensPreview[0].buffer, { name: imagensPreview[0].filename }));
+    }
   } else {
     embed.addFields({
       name: 'ℹ️ Modo Somente Google Calendar',
@@ -1398,6 +1585,37 @@ function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
     }
   }
 
+  // Botões de imagem (na mesma Linha 1 quando enviarAviso = true; máx 4 botões no total)
+  if (enviarAviso) {
+    const qtdImgs = Array.isArray(confirmacao.imagens) ? confirmacao.imagens.length : 0;
+    if (qtdImgs === 0) {
+      rowCheckbox.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`avisos_anexar_imagem_${confirmToken}`)
+          .setLabel('Anexar Imagem')
+          .setStyle(ButtonStyle.Secondary)
+          .setEmoji('🖼️')
+      );
+    } else {
+      if (qtdImgs < MAX_IMAGENS_AVISO) {
+        rowCheckbox.addComponents(
+          new ButtonBuilder()
+            .setCustomId(`avisos_anexar_imagem_${confirmToken}`)
+            .setLabel(`Imagens (${qtdImgs}/${MAX_IMAGENS_AVISO}) +`)
+            .setStyle(ButtonStyle.Primary)
+            .setEmoji('🖼️')
+        );
+      }
+      rowCheckbox.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`avisos_remover_imagens_${confirmToken}`)
+          .setLabel('Remover Imagens')
+          .setStyle(ButtonStyle.Secondary)
+          .setEmoji('🗑️')
+      );
+    }
+  }
+
   // Linha 2: Ações finais (Enviar Agora / Agendar Envio / Cancelar)
   const rowAcoes = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -1417,7 +1635,7 @@ function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
       .setEmoji('❌')
   );
 
-  return { embeds: [embed], components: [rowCheckbox, rowAcoes] };
+  return { embeds: [embed], components: [rowCheckbox, rowAcoes], files: filesPreview, attachments: [] };
 }
 
 /**
@@ -1503,6 +1721,15 @@ function montarEmbedDetalheAgendado(registro, { tituloHeader = null, alertaExtra
     })
     .setTimestamp();
 
+  const qtdImgsAg = Array.isArray(registro.imagens_paths) ? registro.imagens_paths.length : 0;
+  if (qtdImgsAg > 0) {
+    embed.addFields({
+      name: '🖼️ Imagens Anexadas',
+      value: `${qtdImgsAg} imagem(ns) salva(s) para envio no Discord, DM, E-mail e WhatsApp.`,
+      inline: false,
+    });
+  }
+
   if (marcarEvento && registro.data_inicio) {
     const tsIni = Math.floor(new Date(registro.data_inicio).getTime() / 1000);
     const tsFim = registro.data_fim
@@ -1554,6 +1781,8 @@ function montarEmbedResumoEnvio(res, { origemAgendada = false, registroId = null
   const linhaWhatsapp = res.enviarAviso
     ? formatarLinhaResumoWhatsApp(res.resWhatsapp, res.escopo)
     : '';
+  const linhaImagens =
+    res.imagensEnviadas > 0 ? `\n• **Imagens Anexadas:** ${res.imagensEnviadas} imagem(ns)` : '';
 
   // Caso 1: Somente Aviso
   if (res.enviarAviso && !res.marcarEvento) {
@@ -1569,6 +1798,7 @@ function montarEmbedResumoEnvio(res, { origemAgendada = false, registroId = null
           `• **Notificações via DM:** ${res.dmsEnviadas}/${res.destinatarios.length} entregue(s)\n` +
           `• **E-mails Enviados:** ${res.statsEmail.enviados} enviado(s)` +
           (res.statsEmail.semEmail > 0 ? ` *(${res.statsEmail.semEmail} sem e-mail cadastrado)*` : '') +
+          linhaImagens +
           linhaWhatsapp
       )
       .setTimestamp();
@@ -1618,6 +1848,7 @@ function montarEmbedResumoEnvio(res, { origemAgendada = false, registroId = null
         `• **E-mails + Convite .ics:** ${res.statsEmail.enviados} entregue(s)` +
         (res.statsEmail.semEmail > 0 ? ` *(${res.statsEmail.semEmail} sem e-mail cadastrado)*` : '') +
         `\n• **Notificações via DM:** ${res.dmsEnviadas}/${res.destinatarios.length} entregue(s)` +
+        linhaImagens +
         linhaWhatsapp
     )
     .setTimestamp();
@@ -1643,6 +1874,7 @@ async function executarEnvioAvisoOuEvento({
   dadosEvento = null,
   enviarAviso = true,
   marcarEvento = undefined,
+  imagens = [],
 }) {
   const deveMarcarEvento =
     marcarEvento !== undefined ? Boolean(marcarEvento) : tipo === 'evento' || Boolean(dadosEvento);
@@ -1714,6 +1946,8 @@ async function executarEnvioAvisoOuEvento({
     };
   }
 
+  const imagensComBuffer = deveEnviarAviso ? carregarImagensComBuffer(imagens) : [];
+
   // 2. Se enviarAviso = true -> cria Tópico Privado no #avisos, envia DMs e publica no WhatsApp
   let thread = null;
   let dmsEnviadas = 0;
@@ -1725,6 +1959,9 @@ async function executarEnvioAvisoOuEvento({
       .setColor(combinado ? 0x0ea5e9 : 0x2563eb)
       .setTitle(combinado ? `📢 ${titulo}` : `📢 ${titulo}`)
       .setDescription(descricao);
+    if (imagensComBuffer.length > 0) {
+      embedDiscord.setImage(`attachment://${imagensComBuffer[0].filename}`);
+    }
 
     if (combinado) {
       const tsIni = Math.floor(dadosEventoResolvidos.inicio.getTime() / 1000);
@@ -1774,10 +2011,12 @@ async function executarEnvioAvisoOuEvento({
       embed: embedDiscord,
       destinatarios,
       nomeTopico,
+      imagensComBuffer,
     });
 
     await Promise.allSettled(
       destinatarios.map(async (d) => {
+        const filesDm = imagensComBuffer.map((img) => new AttachmentBuilder(img.buffer, { name: img.filename }));
         await d.member.send({
           content: thread
             ? combinado
@@ -1787,6 +2026,7 @@ async function executarEnvioAvisoOuEvento({
               ? `📢📅 Você recebeu um novo aviso com evento no Google Calendar do **CyberGuard UTFPR**:`
               : `📢 Você recebeu um novo aviso oficial do **CyberGuard UTFPR**:`,
           embeds: [embedDiscord],
+          files: filesDm,
         });
         dmsEnviadas++;
       })
@@ -1801,6 +2041,7 @@ async function executarEnvioAvisoOuEvento({
       escopoLabel,
       autorNome: autorNomeFinal,
       dadosEvento: combinado ? dadosEventoResolvidos : null,
+      imagens: imagensComBuffer,
     });
   } else {
     resWhatsapp = {
@@ -1820,6 +2061,7 @@ async function executarEnvioAvisoOuEvento({
     destinatarios,
     dadosEvento: dadosEventoResolvidos,
     enviarAviso: deveEnviarAviso,
+    imagensComBuffer,
   });
 
   return {
@@ -1838,6 +2080,7 @@ async function executarEnvioAvisoOuEvento({
     statsEmail,
     resCalendar,
     resWhatsapp,
+    imagensEnviadas: imagensComBuffer.length,
     dataFormatada: dadosEventoResolvidos?.dataFormatada || null,
     horarioFormatado: dadosEventoResolvidos?.horarioFormatado || null,
     localInput: dadosEventoResolvidos?.local || null,
@@ -1884,6 +2127,7 @@ async function executarEnvioRegistroAgendado(client, registro, { notificarAutorD
       dadosEvento,
       enviarAviso,
       marcarEvento,
+      imagens: Array.isArray(registro.imagens_paths) ? registro.imagens_paths : [],
     });
 
     if (!res.ok) {
@@ -1908,6 +2152,7 @@ async function executarEnvioRegistroAgendado(client, registro, { notificarAutorD
       threadId: res.thread?.id || null,
       emailsEnviados: res.statsEmail.enviados,
     });
+    removerArquivosImagens(registro.imagens_paths);
 
     console.log(
       `[avisos-cron] Envio agendado #${registro.id} (aviso=${enviarAviso}, evento=${marcarEvento}: "${registro.titulo}") disparado para ${res.destinatarios.length} membro(s).`
@@ -2309,6 +2554,8 @@ async function handleAvisosInteraction(interaction) {
       autorNome,
       aviso: avisoObj,
       evento: eventoObj,
+      imagens: [],
+      previewInteraction: interaction,
       criadoEm: Date.now(),
     };
     enviosPendentesConfirmacao.set(confirmToken, confirmacao);
@@ -2481,8 +2728,12 @@ async function handleAvisosInteraction(interaction) {
       return true;
     }
 
+    encerrarColetorImagemUsuario(interaction.user.id);
+    removerArquivosImagens(confirmacao.imagens);
+    confirmacao.imagens = [];
     confirmacao.enviarAviso = false;
     confirmacao.aviso = null;
+    confirmacao.previewInteraction = interaction;
     confirmacao.criadoEm = Date.now();
     await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
     return true;
@@ -2527,6 +2778,217 @@ async function handleAvisosInteraction(interaction) {
     return true;
   }
 
+  // 6H. Botão: Anexar Imagem (abre coleta na DM privada; fallback para Modal de URL se DM fechada)
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_anexar_imagem_')) {
+    const confirmToken = interaction.customId.slice('avisos_anexar_imagem_'.length);
+    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+
+    if (!confirmacao) {
+      await interaction.reply({
+        content: '⚠️ Esta prévia já foi processada ou expirou. Clique novamente no botão do painel.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (confirmacao.ownerId !== interaction.user.id || !ehLiderAutorizado(interaction.member)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para anexar imagens a esta prévia.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (!Array.isArray(confirmacao.imagens)) confirmacao.imagens = [];
+    if (confirmacao.imagens.length >= MAX_IMAGENS_AVISO) {
+      await interaction.reply({
+        content: `⚠️ Limite máximo de ${MAX_IMAGENS_AVISO} imagens atingido. Remova as atuais se quiser substituir.`,
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    encerrarColetorImagemUsuario(interaction.user.id);
+    confirmacao.criadoEm = Date.now();
+
+    const restantes = MAX_IMAGENS_AVISO - confirmacao.imagens.length;
+    const tituloRef = confirmacao.aviso?.titulo || confirmacao.evento?.titulo || 'Aviso';
+
+    try {
+      const dm = await interaction.user.createDM();
+      await dm.send({
+        content:
+          `🖼️ **Anexar imagem ao aviso "${tituloRef}"**\n\n` +
+          `Envie agora até **${restantes} imagem(ns)** (**PNG, JPG, WEBP ou GIF**, até 8 MB cada) diretamente aqui nesta DM — pode arrastar do PC ou enviar pela galeria do celular.\n\n` +
+          `⏳ *Aguardando por até 3 minutos. Assim que você mandar, a prévia no canal <#${config.canalAvisosId}> será atualizada automaticamente!*`,
+      });
+
+      await interaction.reply({
+        content:
+          '📩 **Te chamei na DM!** Envie a(s) imagem(ns) lá na conversa privada com o bot — assim que você mandar, a prévia acima será atualizada automaticamente (sem expor a imagem no canal antes da hora).',
+        ephemeral: true,
+      });
+
+      const coletor = dm.createMessageCollector({
+        filter: (m) => m.author.id === interaction.user.id && !m.author.bot,
+        time: 3 * 60 * 1000,
+      });
+
+      coletoresImagemAtivos.set(String(interaction.user.id), { coletor, confirmToken });
+
+      coletor.on('collect', async (msg) => {
+        const atual = enviosPendentesConfirmacao.get(confirmToken);
+        if (!atual) {
+          coletor.stop('expirado');
+          return;
+        }
+
+        const anexos = extrairAnexosMensagem(msg);
+        const candidatos = [];
+        for (const a of anexos) {
+          if (a?.url) {
+            candidatos.push({
+              url: a.url,
+              nomeOriginal: a.name || 'imagem.jpg',
+              contentType: a.contentType || '',
+            });
+          }
+        }
+
+        if (candidatos.length === 0) {
+          const matchUrl = String(msg.content || '').match(/https?:\/\/[^\s<>"]+/i);
+          if (matchUrl) {
+            candidatos.push({ url: matchUrl[0], nomeOriginal: matchUrl[0], contentType: '' });
+          }
+        }
+
+        if (candidatos.length === 0) {
+          await msg
+            .reply('ℹ️ Envie uma **imagem anexada** (ou um link direto de imagem) aqui para adicioná-la ao aviso.')
+            .catch(() => {});
+          return;
+        }
+
+        let adicionadas = 0;
+        const erros = [];
+
+        for (const cand of candidatos) {
+          if (atual.imagens.length >= MAX_IMAGENS_AVISO) break;
+          const resDown = await baixarESalvarImagemLocal(cand.url, cand, `av_${confirmToken}`);
+          if (resDown.ok) {
+            atual.imagens.push(resDown.imagem);
+            adicionadas++;
+          } else {
+            erros.push(resDown.erro);
+          }
+        }
+
+        if (adicionadas > 0) {
+          atual.criadoEm = Date.now();
+          if (atual.previewInteraction) {
+            await atual.previewInteraction
+              .editReply(montarPreviaConfirmacaoEnvio(confirmToken, atual))
+              .catch((e) => console.warn('[avisos] Não foi possível atualizar prévia ao vivo:', e.message));
+          }
+
+          const totalAgora = atual.imagens.length;
+          const restoAgora = MAX_IMAGENS_AVISO - totalAgora;
+          await msg
+            .reply(
+              `✅ **${adicionadas} imagem(ns) anexada(s) com sucesso!** (Total: **${totalAgora}/${MAX_IMAGENS_AVISO}**)\n` +
+                `Volte ao canal <#${config.canalAvisosId}> para conferir a prévia atualizada e clicar em **🚀 Enviar Agora** ou **⏰ Agendar Envio**.` +
+                (restoAgora > 0
+                  ? `\n*(Se quiser, você ainda pode mandar mais ${restoAgora} imagem(ns) aqui.)*`
+                  : '')
+            )
+            .catch(() => {});
+
+          if (totalAgora >= MAX_IMAGENS_AVISO) {
+            coletor.stop('limite_atingido');
+          }
+        } else if (erros.length > 0) {
+          await msg.reply(`❌ Não foi possível anexar a imagem: ${erros[0]}`).catch(() => {});
+        }
+      });
+
+      coletor.on('end', () => {
+        const regAtivo = coletoresImagemAtivos.get(String(interaction.user.id));
+        if (regAtivo && regAtivo.coletor === coletor) {
+          coletoresImagemAtivos.delete(String(interaction.user.id));
+        }
+      });
+
+      return true;
+    } catch (errDm) {
+      // Fallback caso o usuário bloqueie DMs: abre Modal para colar link direto da imagem
+      console.warn('[avisos] DM indisponível para anexar imagem, usando fallback URL:', errDm.message);
+      const modal = new ModalBuilder()
+        .setCustomId(`modal_avisos_imagem_url_${confirmToken}`)
+        .setTitle('🖼️ Anexar Imagem por Link (DM fechada)');
+
+      const inputUrl = new TextInputBuilder()
+        .setCustomId('input_imagem_url')
+        .setLabel('Link direto da imagem (HTTPS)')
+        .setPlaceholder('Ex.: https://exemplo.com/convite.png')
+        .setStyle(TextInputStyle.Short)
+        .setRequired(true)
+        .setMaxLength(500);
+
+      modal.addComponents(new ActionRowBuilder().addComponents(inputUrl));
+      await interaction.showModal(modal);
+      return true;
+    }
+  }
+
+  // 6I. Fallback Modal: Anexar Imagem via URL
+  if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_imagem_url_')) {
+    const confirmToken = interaction.customId.slice('modal_avisos_imagem_url_'.length);
+    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+
+    if (!confirmacao || confirmacao.ownerId !== interaction.user.id) {
+      await interaction.reply({ content: '⚠️ Esta prévia expirou.', ephemeral: true });
+      return true;
+    }
+
+    const urlImg = interaction.fields.getTextInputValue('input_imagem_url').trim();
+    const resDown = await baixarESalvarImagemLocal(urlImg, { nomeOriginal: urlImg }, `av_${confirmToken}`);
+    if (!resDown.ok) {
+      await interaction.reply({ content: `❌ ${resDown.erro}`, ephemeral: true });
+      return true;
+    }
+
+    if (!Array.isArray(confirmacao.imagens)) confirmacao.imagens = [];
+    confirmacao.imagens.push(resDown.imagem);
+    confirmacao.criadoEm = Date.now();
+
+    if (interaction.isFromMessage()) {
+      await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
+    } else {
+      await interaction.reply({ ...montarPreviaConfirmacaoEnvio(confirmToken, confirmacao), ephemeral: true });
+    }
+    return true;
+  }
+
+  // 6J. Botão: Remover Imagens da prévia
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_remover_imagens_')) {
+    const confirmToken = interaction.customId.slice('avisos_remover_imagens_'.length);
+    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+
+    if (!confirmacao || confirmacao.ownerId !== interaction.user.id) {
+      await interaction.reply({ content: '⚠️ Esta prévia já foi processada ou expirou.', ephemeral: true });
+      return true;
+    }
+
+    encerrarColetorImagemUsuario(interaction.user.id);
+    removerArquivosImagens(confirmacao.imagens);
+    confirmacao.imagens = [];
+    confirmacao.previewInteraction = interaction;
+    confirmacao.criadoEm = Date.now();
+
+    await interaction.update(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
+    return true;
+  }
+
   // 7. Botão: Enviar Agora (da prévia de confirmação)
   if (interaction.isButton() && interaction.customId.startsWith('avisos_confirmar_agora_')) {
     const confirmToken = interaction.customId.slice('avisos_confirmar_agora_'.length);
@@ -2548,6 +3010,7 @@ async function handleAvisosInteraction(interaction) {
       return true;
     }
 
+    encerrarColetorImagemUsuario(interaction.user.id);
     enviosPendentesConfirmacao.delete(confirmToken);
 
     const { enviarAviso, marcarEvento } = confirmacao;
@@ -2562,6 +3025,8 @@ async function handleAvisosInteraction(interaction) {
       content: msgProgresso,
       embeds: [],
       components: [],
+      files: [],
+      attachments: [],
     });
 
     const tituloPrincipal = enviarAviso
@@ -2586,6 +3051,7 @@ async function handleAvisosInteraction(interaction) {
         dadosEvento: marcarEvento ? confirmacao.evento : null,
         enviarAviso,
         marcarEvento,
+        imagens: confirmacao.imagens || [],
       });
 
       if (!res.ok) {
@@ -2620,12 +3086,16 @@ async function handleAvisosInteraction(interaction) {
         marcarEvento,
         tituloEvento: marcarEvento ? confirmacao.evento?.titulo || null : null,
         descricaoEvento: marcarEvento ? confirmacao.evento?.descricao || null : null,
+        imagensPaths: [],
       });
+
+      removerArquivosImagens(confirmacao.imagens);
 
       await interaction.editReply({
         content: '',
         embeds: [montarEmbedResumoEnvio(res)],
         components: [],
+        files: [],
       });
     } catch (errEnvio) {
       console.error('[avisos] Erro ao realizar envio imediato:', errEnvio);
@@ -2679,11 +3149,15 @@ async function handleAvisosInteraction(interaction) {
       return true;
     }
 
+    encerrarColetorImagemUsuario(interaction.user.id);
+    if (confirmacao) removerArquivosImagens(confirmacao.imagens);
     enviosPendentesConfirmacao.delete(confirmToken);
     await interaction.update({
       content: '🗑️ Envio cancelado. Nenhum aviso, evento ou e-mail foi disparado.',
       embeds: [],
       components: [],
+      files: [],
+      attachments: [],
     });
     return true;
   }
@@ -2723,6 +3197,7 @@ async function handleAvisosInteraction(interaction) {
       return true;
     }
 
+    encerrarColetorImagemUsuario(interaction.user.id);
     enviosPendentesConfirmacao.delete(confirmToken);
 
     if (interaction.isFromMessage()) {
@@ -2760,6 +3235,7 @@ async function handleAvisosInteraction(interaction) {
       marcarEvento,
       tituloEvento: marcarEvento ? confirmacao.evento?.titulo || null : null,
       descricaoEvento: marcarEvento ? confirmacao.evento?.descricao || null : null,
+      imagensPaths: confirmacao.imagens || [],
     });
 
     let alertaExtra = null;
@@ -2781,6 +3257,8 @@ async function handleAvisosInteraction(interaction) {
       content: '',
       embeds: [embedAgendado],
       components: [montarBotoesItemAgendado(registro.id)],
+      files: [],
+      attachments: [],
     });
     return true;
   }
@@ -3009,6 +3487,7 @@ async function handleAvisosInteraction(interaction) {
       return true;
     }
 
+    removerArquivosImagens(cancelado.imagens_paths);
     await interaction.update({
       content: `🗑️ Agendamento **#${cancelado.id}** ("${cancelado.titulo}") cancelado com sucesso! Nenhum comunicado ou convite será disparado.`,
       embeds: [],
@@ -3029,4 +3508,5 @@ module.exports = {
   handleAvisosInteraction,
   iniciarCronAvisosAgendados,
   processarAvisosAgendados,
+  estaAnexandoImagem,
 };

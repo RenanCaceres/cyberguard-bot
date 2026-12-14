@@ -110,9 +110,9 @@ async function gerarManualLiderAvisos() {
   doc.listaItem('Título do Aviso: resumo direto do assunto (ex.: "Alinhamento das Demandas da Sprint").');
   doc.listaItem('Corpo do Texto: mensagem completa do aviso, com orientações, prazos e links necessários.');
 
-  doc.subsecao('Etapa 3: Prévia, Checkbox de Evento e Escolha de Envio');
+  doc.subsecao('Etapa 3: Prévia, Imagens, Checkbox de Evento e Escolha de Envio');
   doc.paragrafo(
-    'Ao confirmar o formulário do aviso, o bot apresenta uma prévia privada com o checkbox "⬜ Marcar evento no Google Calendar" (que abre os campos de data, horário, local e pauta para vincular um evento no mesmo disparo) e as ações:'
+    'Ao confirmar o formulário (Passo 1/2), nada é disparado ainda: o bot apresenta uma prévia privada com os botões "🖼️ Anexar Imagem" (envio de até 4 imagens via DM privada, entregues no Discord, DM, E-mail e WhatsApp com legenda), "⬜ Marcar evento no Google Calendar" e as ações:'
   );
   doc.listaItem('🚀 Enviar Agora: dispara imediatamente o aviso no tópico privado, na DM dos membros, por e-mail institucional e no WhatsApp (Avisos da Comunidade para Todos os Setores ou grupo do time específico).');
   doc.listaItem('⏰ Agendar Envio: abre uma janela solicitando a Data do Envio (DD/MM/AAAA, "hoje" ou "amanhã") e o Horário de Brasília (HH:MM). O aviso fica salvo no PostgreSQL e é disparado automaticamente no horário programado, com aviso de confirmação na DM do autor.');
