@@ -134,6 +134,172 @@ function parseDataHoraEvento(dataTexto, horarioTexto) {
   };
 }
 
+/**
+ * Retorna as partes numéricas de data/hora de um Date no fuso America/Sao_Paulo.
+ */
+function obterPartesDataBrasilia(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE_BR,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = parseInt(p.value, 10);
+  }
+  return {
+    ano: map.year,
+    mes: map.month,
+    dia: map.day,
+    hora: map.hour === 24 ? 0 : map.hour,
+    minuto: map.minute,
+  };
+}
+
+/**
+ * Formata data e intervalo de horário de um evento no fuso America/Sao_Paulo.
+ */
+function formatarDataHoraEventoBrasilia(inicio, fim) {
+  const dIni = inicio instanceof Date ? inicio : new Date(inicio);
+  const dFim = fim instanceof Date ? fim : new Date(fim || dIni.getTime() + 60 * 60 * 1000);
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const pIni = obterPartesDataBrasilia(dIni);
+  const pFim = obterPartesDataBrasilia(dFim);
+  return {
+    dataFormatada: `${pad2(pIni.dia)}/${pad2(pIni.mes)}/${pIni.ano}`,
+    horarioFormatado: `${pad2(pIni.hora)}:${pad2(pIni.minuto)} às ${pad2(pFim.hora)}:${pad2(pFim.minuto)}`,
+  };
+}
+
+/**
+ * Faz o parse de data e horário para agendamento de envio (avisos ou eventos)
+ * no fuso horário America/Sao_Paulo (UTC-3).
+ * Aceita DD/MM/AAAA, DD/MM/AA, DD/MM, YYYY-MM-DD, "hoje" ou "amanhã".
+ * Horário aceita HH:MM, H:MM, HHhMM ou HHh.
+ */
+function parseDataHoraAgendamento(dataTexto, horarioTexto, agoraRef = new Date()) {
+  const dataLimpa = String(dataTexto || '').trim();
+  const horarioLimpo = String(horarioTexto || '').trim();
+  const dataNorm = dataLimpa
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const hojeBr = obterPartesDataBrasilia(agoraRef);
+
+  let dia;
+  let mes;
+  let ano;
+
+  if (dataNorm === 'hoje') {
+    dia = hojeBr.dia;
+    mes = hojeBr.mes;
+    ano = hojeBr.ano;
+  } else if (dataNorm === 'amanha') {
+    const amanhaDate = new Date(agoraRef.getTime() + 24 * 60 * 60 * 1000);
+    const amanhaBr = obterPartesDataBrasilia(amanhaDate);
+    dia = amanhaBr.dia;
+    mes = amanhaBr.mes;
+    ano = amanhaBr.ano;
+  } else {
+    const matchBr = dataLimpa.match(/^(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?$/);
+    const matchIso = dataLimpa.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+
+    if (matchBr) {
+      dia = parseInt(matchBr[1], 10);
+      mes = parseInt(matchBr[2], 10);
+      if (!matchBr[3]) {
+        ano = hojeBr.ano;
+      } else if (matchBr[3].length === 2) {
+        ano = 2000 + parseInt(matchBr[3], 10);
+      } else {
+        ano = parseInt(matchBr[3], 10);
+      }
+    } else if (matchIso) {
+      ano = parseInt(matchIso[1], 10);
+      mes = parseInt(matchIso[2], 10);
+      dia = parseInt(matchIso[3], 10);
+    } else {
+      return {
+        ok: false,
+        erro: 'Formato de data inválido. Use **DD/MM/AAAA** (ex.: `15/12/2026`), `hoje` ou `amanhã`.',
+      };
+    }
+  }
+
+  if (mes < 1 || mes > 12 || dia < 1 || dia > 31 || ano < 2024 || ano > 2100) {
+    return {
+      ok: false,
+      erro: 'Data fora do intervalo válido. Verifique o dia, mês e ano informados.',
+    };
+  }
+
+  const matchHorario = horarioLimpo.match(/^(\d{1,2})(?:[:hH](\d{2})?)?$/);
+  if (!matchHorario) {
+    return {
+      ok: false,
+      erro: 'Formato de horário inválido. Use **HH:MM** (ex.: `09:00`, `14:30` ou `18h`).',
+    };
+  }
+
+  const hora = parseInt(matchHorario[1], 10);
+  const minuto = matchHorario[2] ? parseInt(matchHorario[2], 10) : 0;
+
+  if (hora < 0 || hora > 23 || minuto < 0 || minuto > 59) {
+    return {
+      ok: false,
+      erro: 'Horário inválido (use horas entre `00:00` e `23:59`).',
+    };
+  }
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const isoStr = `${ano}-${pad2(mes)}-${pad2(dia)}T${pad2(hora)}:${pad2(minuto)}:00-03:00`;
+  const dataHora = new Date(isoStr);
+
+  if (Number.isNaN(dataHora.getTime())) {
+    return {
+      ok: false,
+      erro: 'Não foi possível interpretar a data/hora de agendamento informada.',
+    };
+  }
+
+  // Valida se a data realmente existe no calendário (evita 31/02 virar 03/03)
+  const checkBr = obterPartesDataBrasilia(dataHora);
+  if (
+    checkBr.ano !== ano ||
+    checkBr.mes !== mes ||
+    checkBr.dia !== dia ||
+    checkBr.hora !== hora ||
+    checkBr.minuto !== minuto
+  ) {
+    return {
+      ok: false,
+      erro: 'A data informada não existe no calendário (verifique o número de dias do mês).',
+    };
+  }
+
+  if (dataHora.getTime() <= agoraRef.getTime()) {
+    return {
+      ok: false,
+      erro: 'A data e o horário de envio precisam estar no **futuro** (Horário de Brasília). Para disparar imediatamente, clique em **🚀 Enviar Agora**.',
+    };
+  }
+
+  return {
+    ok: true,
+    dataHora,
+    iso: dataHora.toISOString(),
+    dataFormatada: `${pad2(dia)}/${pad2(mes)}/${ano}`,
+    horarioFormatado: `${pad2(hora)}:${pad2(minuto)}`,
+  };
+}
+
 function formatarDataUtcIcs(date) {
   return date
     .toISOString()
@@ -459,7 +625,10 @@ async function criarEventoGoogleCalendar({
 
 module.exports = {
   TIMEZONE_BR,
+  obterPartesDataBrasilia,
+  formatarDataHoraEventoBrasilia,
   parseDataHoraEvento,
+  parseDataHoraAgendamento,
   gerarLinkTemplateGoogleCalendar,
   gerarIcsEvento,
   criarEventoGoogleCalendar,

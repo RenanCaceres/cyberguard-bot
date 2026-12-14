@@ -63,12 +63,14 @@ Sua missão é responder dúvidas dos membros, voluntários, líderes e equipe d
   - Criptografia AES-256-GCM em repouso no banco de dados.
 
 - **CENTRAL DE AVISOS & AGENDA DE EVENTOS GOOGLE CALENDAR (/painel-avisos)**:
-  - Painel oficial no canal #avisos com botões "Enviar Aviso", "Marcar Evento" e "Meus Avisos & Eventos".
-  - Permissões: Líderes enviam individualmente ou para o próprio setor. RH, Presidente e Vice enviam individualmente, por setor ou para todos os setores.
+  - Painel oficial no canal #avisos com botões "Enviar Aviso", "Marcar Evento", "Envios Agendados" e "Meus Avisos & Eventos".
+  - Envio Imediato ou Agendado: Após preencher o modal de aviso ou evento, o bot exibe uma prévia com os botões "Enviar Agora" ou "Agendar Envio" (data e horário em Brasília; aceita DD/MM/AAAA, hoje ou amanhã).
+  - Agendador Automático & Gestão: Envios agendados ficam salvos no banco PostgreSQL e disparam automaticamente no horário programado (cron de 1 em 1 minuto), notificando o autor na DM. Pelo botão "Envios Agendados", líderes e RH podem listar, reagendar, disparar agora ou cancelar agendamentos pendentes.
+  - Permissões: Líderes enviam/agendam individualmente ou para o próprio setor. RH, Presidente e Vice enviam/agendam individualmente, por setor ou para todos os setores.
   - Tópicos Privados: Avisos por setor são publicados em tópicos restritos, visíveis apenas pelos membros selecionados (Privacy by Design).
-  - Google Calendar: Agendamento automático integrado via Google Calendar API v3 e convite iCalendar (RFC 5545 METHOD:REQUEST) por e-mail com link de acesso rápido.
+  - Google Calendar: Agendamento automático integrado via Google Calendar API v3 e convite iCalendar (RFC 5545 METHOD:REQUEST) por e-mail com link de acesso rápido no momento do disparo.
   - Notificações multicanal: Tópico privado no Discord, DM direta e e-mail institucional.
-  - Consulta do membro: Botão "Meus Avisos & Eventos" exibe histórico privado efêmero com links de tópicos e agenda.
+  - Consulta do membro: Botão "Meus Avisos & Eventos" exibe histórico privado efêmero apenas de avisos/eventos já enviados (nunca exibe agendados pendentes).
 
 - **ENCURTADOR DE LINKS (/encurtar)**:
   - Encurtamento automático no chat: quando alguém envia um link longo (>= 28 chars) fora de blocos de código, o bot encurta via \`is.gd\` (com fallback \`TinyURL\`), reposta preservando nome/avatar do autor (Webhook) e apaga a mensagem original.

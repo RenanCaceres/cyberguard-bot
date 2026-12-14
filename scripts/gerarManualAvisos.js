@@ -109,10 +109,13 @@ async function gerarManualLiderAvisos() {
   doc.listaItem('Título do Aviso: resumo direto do assunto (ex.: "Alinhamento das Demandas da Sprint").');
   doc.listaItem('Corpo do Texto: mensagem completa do aviso, com orientações, prazos e links necessários.');
 
-  doc.subsecao('Etapa 3: Distribuição Automática pelo Bot');
+  doc.subsecao('Etapa 3: Prévia e Escolha — Enviar Agora ou Agendar Envio');
   doc.paragrafo(
-    'Após clicar em enviar, o bot processa atomicamente a solicitação, cria o tópico privado no canal de avisos, dispara as mensagens na DM dos membros e envia os e-mails institucionais.'
+    'Ao confirmar o formulário, o bot apresenta uma prévia privada com o resumo do comunicado e oferece três opções:'
   );
+  doc.listaItem('🚀 Enviar Agora: dispara imediatamente o aviso no tópico privado, na DM dos membros e por e-mail institucional.');
+  doc.listaItem('⏰ Agendar Envio: abre uma janela solicitando a Data do Envio (DD/MM/AAAA, "hoje" ou "amanhã") e o Horário de Brasília (HH:MM). O aviso fica salvo no PostgreSQL e é disparado automaticamente no horário programado, com aviso de confirmação na DM do autor.');
+  doc.listaItem('❌ Cancelar: descarta a prévia sem disparar nenhuma notificação.');
 
   // Seção 4: Como Marcar um Evento no Google Calendar
   doc.secao('4', 'Passo a Passo: Como Marcar Eventos no Google Calendar');
@@ -124,12 +127,16 @@ async function gerarManualLiderAvisos() {
   doc.listaItem('Clique no botão "📅 Marcar Evento" no painel.');
   doc.listaItem('Defina os membros participantes (todo o setor ou membros selecionados individualmente).');
 
-  doc.subsecao('Etapa 2: Preenchimento do Formulário de Agendamento');
+  doc.subsecao('Etapa 2: Preenchimento do Formulário de Evento');
   doc.listaItem('Título do Evento: identificador claro da reunião (ex.: "Reunião de Alinhamento - Hacking Ético").');
   doc.listaItem('Data do Evento: formato DD/MM/AAAA (ex.: 15/11/2026).');
   doc.listaItem('Horário de Início e Fim: formato HH:MM - HH:MM (ex.: 19:00 - 20:30) ou horário único de início (ex.: 19:00 para 1h de duração).');
   doc.listaItem('Local ou Link da Call: informe a sala do Discord, link do Google Meet ou sala física na UTFPR.');
   doc.listaItem('Descrição / Pauta: tópicos a serem discutidos no encontro.');
+
+  doc.subsecao('Etapa 3: Escolher Disparo Imediato ou Agendado & Gestão de Agendados');
+  doc.listaItem('Assim como nos avisos, após enviar o formulário do evento, escolha entre "🚀 Enviar Agora" ou "⏰ Agendar Envio". Quando agendado, o evento só é criado no Google Calendar e enviado no Discord/DM/E-mail no horário programado.');
+  doc.listaItem('Botão "⏰ Envios Agendados" no Painel: permite que Líderes (para seus agendamentos/setor) e RH/Presidência (todos) consultem a fila pendente e escolham Enviar Agora, Reagendar ou Cancelar qualquer envio antes do disparo.');
 
   // Inserção da Simulação 2: Evento e Google Calendar
   doc.subsecao('Visualização do Evento e Convite Google Calendar');
@@ -236,7 +243,7 @@ async function gerarManualMembroAvisos() {
   );
   doc.listaItem('Acesse o canal de avisos.');
   doc.listaItem('Clique no botão cinza "📬 Meus Avisos & Eventos".');
-  doc.listaItem('O bot responderá imediatamente em mensagem efêmera (visível exclusivamente para você), listando os comunicados mais recentes, datas e links dos tópicos.');
+  doc.listaItem('O bot responderá imediatamente em mensagem efêmera (visível exclusivamente para você), listando apenas os comunicados e eventos já enviados (envios programados pela liderança só aparecem após o horário de disparo).');
 
   // Seção 5: Privacidade e LGPD
   doc.secao('5', 'Privacidade e Proteção de Dados (LGPD)');

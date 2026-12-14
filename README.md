@@ -153,11 +153,13 @@ Projetado para operar de ponta a ponta no servidor do Discord, o bot unifica a g
 ---
 
 ### 📢 8. Central de Avisos & Agenda de Eventos no Google Calendar
-- **Painel Interativo Permanente (`/painel-avisos`)**: Interface fixada no canal oficial de avisos com botões rápidos para a Liderança, RH e Presidência emitirem comunicados setoriais ou gerais e agendarem reuniões técnicas.
+- **Painel Interativo Permanente (`/painel-avisos`)**: Interface fixada no canal oficial de avisos com botões rápidos para a Liderança, RH e Presidência emitirem comunicados setoriais ou gerais, agendarem reuniões técnicas e gerenciarem disparos programados.
+- **Escolha entre Envio Imediato ou Agendado**: Após preencher o formulário de aviso ou evento, o bot exibe uma prévia completa com os botões **`🚀 Enviar Agora`** (disparo imediato) ou **`⏰ Agendar Envio`** (programação de data e horário no fuso `America/Sao_Paulo`, aceitando `DD/MM/AAAA`, `hoje` ou `amanhã`).
+- **Agendador Persistente & Gestão (`⏰ Envios Agendados`)**: Envios programados ficam salvos no PostgreSQL (`avisos_eventos`, `status = 'agendado'`) e são disparados automaticamente por cron a cada 1 minuto com reivindicação atômica (`FOR UPDATE SKIP LOCKED`) e confirmação por DM ao autor. Pelo botão `⏰ Envios Agendados`, líderes e RH podem listar, **disparar imediatamente**, **reagendar** ou **cancelar** envios pendentes.
 - **Segmentação Setorial e Tópicos Privados (`PrivateThread`)**: Comunicados específicos de um time geram automaticamente uma thread privada restrita no Discord, convidando apenas os membros do respectivo setor e blindando informações estratégicas.
 - **Agendamento no Google Calendar (API v3 & RFC 5545)**: Criação automática de eventos na agenda institucional (`GOOGLE_CALENDAR_ID`) e geração de convites universais iCalendar (`.ics`) anexados, permitindo confirmação de presença com um clique diretamente no Gmail, Outlook ou Apple Mail.
 - **Distribuição Multicanal Simultânea**: Publicação no tópico Discord + notificação privada e imediata por DM para cada participante + despacho de e-mail institucional responsivo em HTML.
-- **Consulta Rápida do Membro**: Botão `📬 Meus Avisos & Eventos` para visualização privada de comunicados e compromissos marcados.
+- **Consulta Rápida do Membro**: Botão `📬 Meus Avisos & Eventos` para visualização privada de comunicados e compromissos já enviados (ocultando automaticamente itens ainda agendados).
 
 ---
 

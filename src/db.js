@@ -301,6 +301,14 @@ async function initSchema() {
     );
   `);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_avisos_eventos_criado_em ON avisos_eventos (criado_em DESC)');
+  await pool.query("ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'enviado'");
+  await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS agendado_para TIMESTAMPTZ');
+  await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS enviado_em TIMESTAMPTZ');
+  await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS guild_id TEXT');
+  await pool.query('ALTER TABLE avisos_eventos ADD COLUMN IF NOT EXISTS erro_envio TEXT');
+  await pool.query(
+    "CREATE INDEX IF NOT EXISTS idx_avisos_eventos_agendados ON avisos_eventos (status, agendado_para) WHERE status = 'agendado'"
+  );
 
   // --- Encurtador de Links ---
   await pool.query(`
@@ -1046,11 +1054,16 @@ async function criarAvisoOuEvento({
   autorId,
   autorNome,
   emailsEnviados = 0,
+  status = 'enviado',
+  agendadoPara = null,
+  enviadoEm = undefined,
+  guildId = null,
 }) {
+  const enviadoEmFinal = enviadoEm !== undefined ? enviadoEm : status === 'enviado' ? new Date() : null;
   const { rows } = await pool.query(
     `INSERT INTO avisos_eventos
-      (tipo, escopo, setor_alvo, destinatarios_ids, titulo, descricao, data_inicio, data_fim, local_evento, calendar_event_id, calendar_link, thread_id, autor_id, autor_nome, emails_enviados)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+      (tipo, escopo, setor_alvo, destinatarios_ids, titulo, descricao, data_inicio, data_fim, local_evento, calendar_event_id, calendar_link, thread_id, autor_id, autor_nome, emails_enviados, status, agendado_para, enviado_em, guild_id)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
      RETURNING *`,
     [
       tipo,
@@ -1068,6 +1081,10 @@ async function criarAvisoOuEvento({
       autorId,
       autorNome,
       emailsEnviados,
+      status,
+      agendadoPara,
+      enviadoEmFinal,
+      guildId,
     ]
   );
   return rows[0];
@@ -1076,15 +1093,146 @@ async function criarAvisoOuEvento({
 async function listarAvisosEventosParaMembro(discordId, setoresDoMembro = [], limite = 12) {
   const { rows } = await pool.query(
     `SELECT * FROM avisos_eventos
-     WHERE escopo = 'todos'
-        OR autor_id = $1
-        OR destinatarios_ids @> to_jsonb($1::text)
-        OR (escopo = 'setor' AND setor_alvo = ANY($2::text[]))
-     ORDER BY criado_em DESC
+     WHERE status = 'enviado'
+       AND (
+         escopo = 'todos'
+         OR autor_id = $1
+         OR destinatarios_ids @> to_jsonb($1::text)
+         OR (escopo = 'setor' AND setor_alvo = ANY($2::text[]))
+       )
+     ORDER BY COALESCE(enviado_em, criado_em) DESC
      LIMIT $3`,
     [String(discordId), setoresDoMembro, limite]
   );
   return rows;
+}
+
+async function listarAvisosEventosAgendados({ autorId = null, setores = [], todos = false, limite = 25 } = {}) {
+  if (todos) {
+    const { rows } = await pool.query(
+      `SELECT * FROM avisos_eventos
+       WHERE status = 'agendado'
+       ORDER BY agendado_para ASC, id ASC
+       LIMIT $1`,
+      [limite]
+    );
+    return rows;
+  }
+
+  const { rows } = await pool.query(
+    `SELECT * FROM avisos_eventos
+     WHERE status = 'agendado'
+       AND (
+         autor_id = $1
+         OR (escopo = 'setor' AND setor_alvo = ANY($2::text[]))
+       )
+     ORDER BY agendado_para ASC, id ASC
+     LIMIT $3`,
+    [String(autorId || ''), Array.isArray(setores) ? setores : [], limite]
+  );
+  return rows;
+}
+
+async function obterAvisoEventoPorId(id) {
+  const { rows } = await pool.query('SELECT * FROM avisos_eventos WHERE id = $1', [Number(id)]);
+  return rows[0] || null;
+}
+
+async function reivindicarAvisosAgendadosVencidos(limite = 10) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET status = 'enviando', erro_envio = NULL
+     WHERE id IN (
+       SELECT id FROM avisos_eventos
+       WHERE status = 'agendado'
+         AND agendado_para IS NOT NULL
+         AND agendado_para <= now()
+       ORDER BY agendado_para ASC, id ASC
+       LIMIT $1
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING *`,
+    [limite]
+  );
+  return rows;
+}
+
+async function reivindicarAvisoAgendadoPorId(id) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET status = 'enviando', erro_envio = NULL
+     WHERE id = $1 AND status = 'agendado'
+     RETURNING *`,
+    [Number(id)]
+  );
+  return rows[0] || null;
+}
+
+async function finalizarEnvioAvisoEvento(
+  id,
+  {
+    destinatariosIds = null,
+    calendarEventId = null,
+    calendarLink = null,
+    threadId = null,
+    emailsEnviados = 0,
+  } = {}
+) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET status = 'enviado',
+         enviado_em = now(),
+         destinatarios_ids = COALESCE($2::jsonb, destinatarios_ids),
+         calendar_event_id = COALESCE($3, calendar_event_id),
+         calendar_link = COALESCE($4, calendar_link),
+         thread_id = COALESCE($5, thread_id),
+         emails_enviados = $6,
+         erro_envio = NULL
+     WHERE id = $1
+     RETURNING *`,
+    [
+      Number(id),
+      destinatariosIds ? JSON.stringify(destinatariosIds) : null,
+      calendarEventId,
+      calendarLink,
+      threadId,
+      emailsEnviados,
+    ]
+  );
+  return rows[0] || null;
+}
+
+async function marcarFalhaEnvioAvisoEvento(id, erroMsg) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET status = 'falhou', erro_envio = $2
+     WHERE id = $1
+     RETURNING *`,
+    [Number(id), String(erroMsg || 'Erro desconhecido').slice(0, 1000)]
+  );
+  return rows[0] || null;
+}
+
+async function cancelarAvisoEventoAgendado(id) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET status = 'cancelado'
+     WHERE id = $1 AND status = 'agendado'
+     RETURNING *`,
+    [Number(id)]
+  );
+  return rows[0] || null;
+}
+
+async function reagendarAvisoEvento(id, novaDataAgendamento) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET agendado_para = $2
+     WHERE id = $1 AND status = 'agendado'
+     RETURNING *`,
+    [Number(id), novaDataAgendamento]
+  );
+  return rows[0] || null;
 }
 
 // --- Funções de Renovação Semestral de Termo (6 Meses) ---
@@ -1271,6 +1419,14 @@ module.exports = {
   listarMembrosCadastrados,
   criarAvisoOuEvento,
   listarAvisosEventosParaMembro,
+  listarAvisosEventosAgendados,
+  obterAvisoEventoPorId,
+  reivindicarAvisosAgendadosVencidos,
+  reivindicarAvisoAgendadoPorId,
+  finalizarEnvioAvisoEvento,
+  marcarFalhaEnvioAvisoEvento,
+  cancelarAvisoEventoAgendado,
+  reagendarAvisoEvento,
   // renovação de termo (6 meses)
   registrarAssinaturaTermo,
   listarMembrosParaRenovacaoTermo,

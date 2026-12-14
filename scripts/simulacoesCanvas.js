@@ -1177,26 +1177,28 @@ function simularModuloAvisosPainel() {
       {
         titulo: '🧭 Como funciona?',
         valor: [
-          '• 📢 Enviar Aviso: Comunicações com título e corpo em tópicos privados no canal, na DM e por e-mail.',
-          '• 📅 Marcar Evento: Agendamento com sincronização no Google Calendar e envio de convites oficiais.',
+          '• 📢 Enviar Aviso / 📅 Marcar Evento: Escolha entre 🚀 Enviar Agora ou ⏰ Agendar Envio (Brasília).',
+          '• ⏰ Envios Agendados: Consulte, reagende, dispare antes da hora ou cancele envios programados.',
           '• 📬 Meus Avisos & Eventos: Consulta efêmera e confidencial dos comunicados e reuniões do seu setor.',
         ],
       },
       {
         titulo: '🔐 Permissões de Envio',
         valor: [
-          '• Líderes de Setor: Podem enviar individualmente ou para todo o seu setor.',
-          '• Recursos Humanos, Presidência e Vice: Envio individual, por setor específico ou para todos os setores.',
+          '• Líderes de Setor: Podem enviar ou agendar individualmente ou para todo o seu setor.',
+          '• Recursos Humanos, Presidência e Vice: Envio/agendamento individual, por setor ou para todos os setores.',
         ],
       },
     ],
-    rodape: 'CyberGuard UTFPR • Sincronização Google Calendar & Privacidade por Setor',
+    rodape: 'CyberGuard UTFPR • Comunicação Interna, Agendamento & Google Calendar',
   });
 
-  // Botões do Painel
-  desenharBotao(ctx, 64, 408, 'Enviar Aviso', 'azul', { icone: '📢' });
-  desenharBotao(ctx, 230, 408, 'Marcar Evento', 'verde', { icone: '📅' });
-  desenharBotao(ctx, 405, 408, 'Meus Avisos & Eventos', 'cinza', { icone: '📬' });
+  // Botões do Painel (encadeados dinamicamente para caber com folga na largura útil)
+  let bx = 64;
+  bx += desenharBotao(ctx, bx, 408, 'Enviar Aviso', 'azul', { icone: '📢' }) + 10;
+  bx += desenharBotao(ctx, bx, 408, 'Marcar Evento', 'verde', { icone: '📅' }) + 10;
+  bx += desenharBotao(ctx, bx, 408, 'Envios Agendados', 'cinza', { icone: '⏰' }) + 10;
+  desenharBotao(ctx, bx, 408, 'Meus Avisos & Eventos', 'cinza', { icone: '📬' });
 
   // Detalhes da barra inferior
   ctx.save();

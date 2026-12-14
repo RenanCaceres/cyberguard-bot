@@ -15,12 +15,17 @@ const {
   ThreadAutoArchiveDuration,
   PermissionFlagsBits,
 } = require('discord.js');
+const cron = require('node-cron');
 const nodemailer = require('nodemailer');
 const config = require('./config');
 const db = require('./db');
 const { normalizarSetor, listarContatosMembrosNotion } = require('./notionMembros');
 const {
+  TIMEZONE_BR,
+  obterPartesDataBrasilia,
+  formatarDataHoraEventoBrasilia,
   parseDataHoraEvento,
+  parseDataHoraAgendamento,
   gerarIcsEvento,
   criarEventoGoogleCalendar,
 } = require('./calendarService');
@@ -58,12 +63,22 @@ const transporter = nodemailer.createTransport({
 
 // Armazena rascunhos temporários entre a seleção de destinatários e o envio do Modal
 const rascunhosPendentes = new Map();
+// Armazena envios preenchidos aguardando escolha: Enviar Agora ou Agendar Envio
+const enviosPendentesConfirmacao = new Map();
+
+let cronAvisosAgendadosIniciado = false;
+let processandoAvisosAgendados = false;
 
 function limparRascunhosAntigos() {
   const agora = Date.now();
   for (const [token, dados] of rascunhosPendentes.entries()) {
     if (agora - dados.criadoEm > 30 * 60 * 1000) {
       rascunhosPendentes.delete(token);
+    }
+  }
+  for (const [token, dados] of enviosPendentesConfirmacao.entries()) {
+    if (agora - dados.criadoEm > 30 * 60 * 1000) {
+      enviosPendentesConfirmacao.delete(token);
     }
   }
 }
@@ -307,21 +322,23 @@ function montarPainelAvisos() {
         'direcionados exclusivamente às equipes ou integrantes selecionados.\n\n' +
         '### 🧭 Como funciona?\n' +
         '📢 **Enviar Aviso**\n' +
-        'Envia um comunicado com **Título** e **Corpo do Texto**. O aviso é publicado neste canal de forma **restrita ' +
-        '(visível apenas para os membros destinatários)**, enviado na DM e encaminhado por **E-mail**.\n\n' +
+        'Cria um comunicado com **Título** e **Corpo do Texto** com opção de **🚀 Enviar Agora** ou **⏰ Agendar Envio**. ' +
+        'No disparo, o aviso é publicado neste canal de forma **restrita (visível apenas para os destinatários)**, enviado na DM e por **E-mail**.\n\n' +
         '📅 **Marcar Evento (Google Calendar)**\n' +
-        'Agenda uma reunião, treinamento ou entrega com **Título**, **Data/Horário** e **Descrição**, ' +
-        'adicionando o compromisso **automaticamente no Google Calendar** dos membros selecionados e notificando no Discord e por E-mail.\n\n' +
+        'Marca reuniões, treinamentos ou entregas com **Título**, **Data/Horário** e **Descrição** — também com opção de **🚀 Enviar Agora** ou **⏰ Agendar Envio** —, ' +
+        'sincronizando **automaticamente com o Google Calendar** dos membros selecionados e notificando no Discord e por E-mail.\n\n' +
+        '⏰ **Envios Agendados**\n' +
+        'Permite que Líderes, RH e Presidência consultem, reagendem, disparem imediatamente ou cancelem avisos e eventos programados.\n\n' +
         '📬 **Meus Avisos & Eventos**\n' +
         'Consulte a qualquer momento todos os avisos e eventos enviados para você ou para o seu setor.'
     )
     .addFields({
       name: '🔐 Permissões de Envio',
       value:
-        '• **Líderes de Setor:** Podem enviar avisos e marcar eventos **individualmente** (para membros do seu setor) ou para **todo o seu setor**.\n' +
-        '• **Recursos Humanos, Presidente e Vice-Presidente:** Podem enviar **individualmente**, selecionar **um setor específico** ou enviar para **todos os setores**.',
+        '• **Líderes de Setor:** Podem enviar ou agendar avisos e eventos **individualmente** (para membros do seu setor) ou para **todo o seu setor**.\n' +
+        '• **Recursos Humanos, Presidente e Vice-Presidente:** Podem enviar ou agendar **individualmente**, para **um setor específico** ou para **todos os setores**.',
     })
-    .setFooter({ text: 'CyberGuard UTFPR • Comunicação Interna & Sincronização Google Calendar' })
+    .setFooter({ text: 'CyberGuard UTFPR • Comunicação Interna, Agendamento & Google Calendar' })
     .setTimestamp();
 
   const row = new ActionRowBuilder().addComponents(
@@ -335,6 +352,11 @@ function montarPainelAvisos() {
       .setLabel('Marcar Evento')
       .setStyle(ButtonStyle.Success)
       .setEmoji('📅'),
+    new ButtonBuilder()
+      .setCustomId('painel_avisos_agendados')
+      .setLabel('Envios Agendados')
+      .setStyle(ButtonStyle.Secondary)
+      .setEmoji('⏰'),
     new ButtonBuilder()
       .setCustomId('painel_avisos_meus_avisos')
       .setLabel('Meus Avisos & Eventos')
@@ -1000,6 +1022,734 @@ function resolverDestinatariosDoRascunho(catalogo, rascunho) {
 }
 
 /**
+ * Formata o rótulo legível do escopo/destinatários para embeds, e-mails e listas.
+ */
+function formatarEscopoLabel(escopo, setorAlvo, destinatarios = []) {
+  if (escopo === 'todos') return 'Todos os Setores (Geral)';
+  if (escopo === 'setor') return `Setor: ${setorAlvo}`;
+  if (destinatarios.length === 1 && destinatarios[0]?.nome) {
+    return `Individual (${destinatarios[0].nome})`;
+  }
+  const qtd = destinatarios.length;
+  return qtd > 0 ? `Individual (${qtd} membro(s))` : 'Individual';
+}
+
+/**
+ * Verifica se um membro tem permissão para gerenciar (enviar agora, reagendar ou cancelar)
+ * um registro agendado específico.
+ */
+function podeGerenciarItemAgendado(member, item) {
+  if (!member || !item) return false;
+  if (!ehLiderAutorizado(member)) return false;
+  if (temPermissaoGeralAvisos(member)) return true;
+
+  const userId = member.id || member.user?.id;
+  if (item.autor_id && String(item.autor_id) === String(userId)) return true;
+
+  if (item.escopo === 'setor' && item.setor_alvo) {
+    const setoresLider = identificarSetoresDoMembro(member);
+    if (setoresLider.includes(item.setor_alvo)) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Monta o Modal para informar a data e o horário de envio agendado (ou reagendamento).
+ */
+async function exibirModalAgendamento(
+  interaction,
+  { customId, tituloModal, dataPadrao = '', horarioPadrao = '' }
+) {
+  const modal = new ModalBuilder()
+    .setCustomId(customId)
+    .setTitle(tituloModal.slice(0, 45));
+
+  const inputData = new TextInputBuilder()
+    .setCustomId('input_agendar_data')
+    .setLabel('Data do Envio (DD/MM/AAAA, hoje ou amanhã)')
+    .setPlaceholder('Ex.: 15/12/2026, hoje ou amanhã')
+    .setStyle(TextInputStyle.Short)
+    .setMinLength(4)
+    .setMaxLength(20)
+    .setRequired(true);
+
+  if (dataPadrao) {
+    inputData.setValue(dataPadrao);
+  }
+
+  const inputHorario = new TextInputBuilder()
+    .setCustomId('input_agendar_horario')
+    .setLabel('Horário do Envio (HH:MM — Brasília)')
+    .setPlaceholder('Ex.: 09:00 ou 18:30')
+    .setStyle(TextInputStyle.Short)
+    .setMinLength(2)
+    .setMaxLength(10)
+    .setRequired(true);
+
+  if (horarioPadrao) {
+    inputHorario.setValue(horarioPadrao);
+  }
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(inputData),
+    new ActionRowBuilder().addComponents(inputHorario)
+  );
+
+  return interaction.showModal(modal);
+}
+
+/**
+ * Monta a prévia do aviso/evento preenchido com botões para Enviar Agora ou Agendar Envio.
+ */
+function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
+  const ehEvento = confirmacao.tipo === 'evento';
+  const embed = new EmbedBuilder()
+    .setColor(ehEvento ? 0x16a34a : 0x2563eb)
+    .setTitle(ehEvento ? '📅 Confirmar Envio do Evento' : '📢 Confirmar Envio do Aviso')
+    .setDescription(
+      'Revise os dados abaixo e escolha se deseja **enviar agora** ou **agendar o envio** para outra data e horário (Horário de Brasília).'
+    )
+    .addFields(
+      { name: '📝 Título', value: confirmacao.titulo.slice(0, 256), inline: false },
+      {
+        name: '🎯 Destinatários',
+        value: `${confirmacao.escopoLabel} (**${confirmacao.totalDestinatarios}** membro(s))`,
+        inline: false,
+      }
+    );
+
+  if (ehEvento && confirmacao.dadosEvento) {
+    const tsIni = Math.floor(new Date(confirmacao.dadosEvento.inicio).getTime() / 1000);
+    const tsFim = Math.floor(new Date(confirmacao.dadosEvento.fim).getTime() / 1000);
+    embed.addFields(
+      {
+        name: '🗓️ Data e Horário do Evento',
+        value: `<t:${tsIni}:F> até <t:${tsFim}:t> (<t:${tsIni}:R>)`,
+        inline: false,
+      },
+      {
+        name: '📍 Local / Canal',
+        value: (confirmacao.dadosEvento.local || 'Discord • CyberGuard UTFPR').slice(0, 256),
+        inline: true,
+      }
+    );
+  }
+
+  const previaCorpo =
+    confirmacao.descricao.length > 700
+      ? `${confirmacao.descricao.slice(0, 700)}...`
+      : confirmacao.descricao;
+
+  embed
+    .addFields({
+      name: ehEvento ? '📋 Pauta / Descrição' : '📄 Corpo do Aviso',
+      value: previaCorpo || '—',
+      inline: false,
+    })
+    .setFooter({ text: 'CyberGuard UTFPR • Escolha o momento do disparo (sessão válida por 30 min)' })
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`avisos_confirmar_agora_${confirmToken}`)
+      .setLabel('Enviar Agora')
+      .setStyle(ButtonStyle.Success)
+      .setEmoji('🚀'),
+    new ButtonBuilder()
+      .setCustomId(`avisos_confirmar_agendar_${confirmToken}`)
+      .setLabel('Agendar Envio')
+      .setStyle(ButtonStyle.Primary)
+      .setEmoji('⏰'),
+    new ButtonBuilder()
+      .setCustomId(`avisos_confirmar_cancelar_${confirmToken}`)
+      .setLabel('Cancelar')
+      .setStyle(ButtonStyle.Danger)
+      .setEmoji('❌')
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
+/**
+ * Monta os botões de gerenciamento de um item agendado (Enviar Agora / Reagendar / Cancelar).
+ */
+function montarBotoesItemAgendado(itemId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`avisos_agendado_enviar_${itemId}`)
+      .setLabel('Enviar Agora')
+      .setStyle(ButtonStyle.Success)
+      .setEmoji('🚀'),
+    new ButtonBuilder()
+      .setCustomId(`avisos_agendado_reagendar_${itemId}`)
+      .setLabel('Reagendar')
+      .setStyle(ButtonStyle.Primary)
+      .setEmoji('🕒'),
+    new ButtonBuilder()
+      .setCustomId(`avisos_agendado_cancelar_${itemId}`)
+      .setLabel('Cancelar Agendamento')
+      .setStyle(ButtonStyle.Danger)
+      .setEmoji('🗑️')
+  );
+}
+
+/**
+ * Monta o embed detalhado de um item agendado (usado na confirmação de agendamento e na gestão).
+ */
+function montarEmbedDetalheAgendado(registro, { tituloHeader = null, alertaExtra = null } = {}) {
+  const ehEvento = registro.tipo === 'evento';
+  const tsAg = Math.floor(new Date(registro.agendado_para).getTime() / 1000);
+  const escopoTxt =
+    registro.escopo === 'todos'
+      ? 'Todos os Setores (Geral)'
+      : registro.escopo === 'setor'
+        ? `Setor: ${registro.setor_alvo}`
+        : `Individual (${Array.isArray(registro.destinatarios_ids) ? registro.destinatarios_ids.length : 0} membro(s))`;
+
+  const embed = new EmbedBuilder()
+    .setColor(0xf59e0b)
+    .setTitle(
+      tituloHeader ||
+        `⏰ Agendamento #${registro.id} • ${ehEvento ? '📅 Evento' : '📢 Aviso'}`
+    )
+    .setDescription(
+      `**${registro.titulo}**\n\n` +
+        `${registro.descricao.slice(0, 700)}${registro.descricao.length > 700 ? '...' : ''}` +
+        (alertaExtra ? `\n\n${alertaExtra}` : '')
+    )
+    .addFields(
+      {
+        name: '⏰ Envio Programado Para',
+        value: `<t:${tsAg}:F> (<t:${tsAg}:R>)`,
+        inline: false,
+      },
+      { name: '🎯 Destino', value: escopoTxt, inline: true },
+      { name: '👤 Autor(a)', value: `${registro.autor_nome} (<@${registro.autor_id}>)`, inline: true }
+    )
+    .setFooter({
+      text: 'No horário programado, o bot criará o tópico privado, enviará DMs, e-mails e Google Calendar automaticamente.',
+    })
+    .setTimestamp();
+
+  if (ehEvento && registro.data_inicio) {
+    const tsIni = Math.floor(new Date(registro.data_inicio).getTime() / 1000);
+    const tsFim = registro.data_fim
+      ? Math.floor(new Date(registro.data_fim).getTime() / 1000)
+      : tsIni + 3600;
+    embed.addFields(
+      {
+        name: '🗓️ Data e Horário do Evento',
+        value: `<t:${tsIni}:F> até <t:${tsFim}:t>`,
+        inline: false,
+      },
+      {
+        name: '📍 Local / Canal',
+        value: (registro.local_evento || 'Discord • CyberGuard UTFPR').slice(0, 256),
+        inline: true,
+      }
+    );
+  }
+
+  return embed;
+}
+
+/**
+ * Monta o embed de resumo após o disparo efetivo de um Aviso ou Evento.
+ */
+function montarEmbedResumoEnvio(res, { origemAgendada = false, registroId = null } = {}) {
+  const prefixoAgendado = origemAgendada && registroId
+    ? `*(Disparo automático do agendamento **#${registroId}**)*\n\n`
+    : '';
+
+  if (res.tipo === 'aviso') {
+    return new EmbedBuilder()
+      .setColor(0x22c55e)
+      .setTitle(origemAgendada ? '✅ Aviso Agendado Enviado com Sucesso!' : '✅ Aviso Enviado com Sucesso!')
+      .setDescription(
+        prefixoAgendado +
+          `O comunicado **${res.titulo}** foi entregue exclusivamente aos membros selecionados.\n\n` +
+          `• **Escopo:** ${res.escopoLabel}\n` +
+          `• **Destinatários no Discord:** ${res.destinatarios.length} membro(s)\n` +
+          `• **Tópico Restrito no Canal de Avisos:** ${res.thread ? `<#${res.thread.id}> *(visível apenas para os selecionados)*` : 'Salvo no painel individual'}\n` +
+          `• **Notificações via DM:** ${res.dmsEnviadas}/${res.destinatarios.length} entregue(s)\n` +
+          `• **E-mails Enviados:** ${res.statsEmail.enviados} enviado(s)` +
+          (res.statsEmail.semEmail > 0 ? ` *(${res.statsEmail.semEmail} sem e-mail cadastrado)*` : '')
+      )
+      .setTimestamp();
+  }
+
+  const statusApiTxt = res.resCalendar?.sincronizadoApi
+    ? '✅ Registrado na API do Google Calendar + Convite automático `.ics` enviado'
+    : `📨 Convite automático Google Calendar (\`METHOD:REQUEST\`) enviado por e-mail (${res.resCalendar?.motivoApi || 'API pendente'})`;
+
+  return new EmbedBuilder()
+    .setColor(0x16a34a)
+    .setTitle(origemAgendada ? '📅 Evento Agendado Disparado com Sucesso!' : '📅 Evento Marcado com Sucesso!')
+    .setDescription(
+      prefixoAgendado +
+        `O evento **${res.titulo}** foi agendado e enviado para os membros selecionados.\n\n` +
+        `• **Data e Horário:** ${res.dataFormatada} • ${res.horarioFormatado}\n` +
+        `• **Escopo:** ${res.escopoLabel} (${res.destinatarios.length} membro(s))\n` +
+        `• **Tópico Restrito no Canal de Avisos:** ${res.thread ? `<#${res.thread.id}> *(visível apenas para os selecionados)*` : 'Salvo no painel individual'}\n` +
+        `• **Google Calendar:** ${statusApiTxt}\n` +
+        `• **Agendas / E-mails Enviados:** ${res.statsEmail.enviados} convite(s) entregue(s)` +
+        (res.statsEmail.semEmail > 0 ? ` *(${res.statsEmail.semEmail} sem e-mail cadastrado)*` : '') +
+        `\n• **Notificações via DM:** ${res.dmsEnviadas}/${res.destinatarios.length} entregue(s)`
+    )
+    .setTimestamp();
+}
+
+/**
+ * Executa o pipeline completo de entrega (Tópico Privado + DMs + E-mails + Google Calendar se evento).
+ * Utilizado tanto para envios imediatos quanto para envios agendados (cron ou disparo antecipado).
+ */
+async function executarEnvioAvisoOuEvento({
+  client,
+  guild,
+  tipo,
+  escopo,
+  setorAlvo = null,
+  destinatariosIds = [],
+  titulo,
+  descricao,
+  autorId,
+  autorNome,
+  dadosEvento = null,
+}) {
+  const catalogo = await obterCatalogoMembrosServidor(guild);
+  const infoAutor = catalogo.get(autorId);
+  const autorNomeFinal = autorNome || infoAutor?.nome || 'Liderança CyberGuard';
+  const destinatarios = resolverDestinatariosDoRascunho(catalogo, {
+    escopo,
+    setorAlvo,
+    destinatariosIds,
+  });
+
+  if (destinatarios.length === 0) {
+    return {
+      ok: false,
+      erro: 'Nenhum integrante ativo foi encontrado para o destino selecionado. Verifique se os membros possuem o cargo do setor correspondente.',
+    };
+  }
+
+  const escopoLabel = formatarEscopoLabel(escopo, setorAlvo, destinatarios);
+  const etiquetaTopico =
+    escopo === 'todos' ? 'Geral' : escopo === 'setor' ? setorAlvo : 'Individual';
+
+  if (tipo === 'aviso') {
+    const embedAviso = new EmbedBuilder()
+      .setColor(0x2563eb)
+      .setTitle(`📢 ${titulo}`)
+      .setDescription(descricao)
+      .addFields(
+        { name: '🎯 Destino / Setor', value: escopoLabel, inline: true },
+        { name: '👤 Enviado por', value: `${autorNomeFinal} (<@${autorId}>)`, inline: true }
+      )
+      .setFooter({ text: 'CyberGuard UTFPR • Comunicado Oficial Restrito ao Setor/Destinatários' })
+      .setTimestamp();
+
+    const thread = await publicarNoCanalAvisosRestrito({
+      client,
+      guild,
+      autorId,
+      embed: embedAviso,
+      destinatarios,
+      nomeTopico: `📢 [${etiquetaTopico}] ${titulo}`,
+    });
+
+    let dmsEnviadas = 0;
+    await Promise.allSettled(
+      destinatarios.map(async (d) => {
+        await d.member.send({
+          content: thread
+            ? `📢 Você recebeu um novo aviso no canal <#${config.canalAvisosId}> (tópico exclusivo: <#${thread.id}>):`
+            : `📢 Você recebeu um novo aviso oficial do **CyberGuard UTFPR**:`,
+          embeds: [embedAviso],
+        });
+        dmsEnviadas++;
+      })
+    );
+
+    const statsEmail = await dispararEmailsDestinatarios({
+      tipo: 'aviso',
+      titulo,
+      descricao,
+      escopoLabel,
+      autorNome: autorNomeFinal,
+      destinatarios,
+    });
+
+    return {
+      ok: true,
+      tipo: 'aviso',
+      titulo,
+      escopoLabel,
+      autorNome: autorNomeFinal,
+      destinatarios,
+      thread,
+      dmsEnviadas,
+      statsEmail,
+      resCalendar: null,
+    };
+  }
+
+  // --- EVENTO (GOOGLE CALENDAR) ---
+  const inicioDate = dadosEvento?.inicio instanceof Date
+    ? dadosEvento.inicio
+    : new Date(dadosEvento.inicio);
+  const fimDate = dadosEvento?.fim instanceof Date
+    ? dadosEvento.fim
+    : new Date(dadosEvento?.fim || inicioDate.getTime() + 60 * 60 * 1000);
+  const localInput = (dadosEvento?.local || '').trim() || 'Discord • CyberGuard UTFPR';
+  const fmt = formatarDataHoraEventoBrasilia(inicioDate, fimDate);
+  const dataFormatada = dadosEvento?.dataFormatada || fmt.dataFormatada;
+  const horarioFormatado = dadosEvento?.horarioFormatado || fmt.horarioFormatado;
+
+  const emailsConvidados = destinatarios
+    .map((d) => d.email)
+    .filter((e) => e && e.includes('@'));
+
+  const resCalendar = await criarEventoGoogleCalendar({
+    titulo,
+    descricao,
+    local: localInput,
+    inicio: inicioDate,
+    fim: fimDate,
+    emailsConvidados,
+    organizadorNome: autorNomeFinal,
+    organizadorEmail: infoAutor?.email || config.smtp.user,
+  });
+
+  const tsIni = Math.floor(inicioDate.getTime() / 1000);
+  const tsFim = Math.floor(fimDate.getTime() / 1000);
+
+  const embedEvento = new EmbedBuilder()
+    .setColor(0x16a34a)
+    .setTitle(`📅 Evento Agendado: ${titulo}`)
+    .setDescription(descricao)
+    .addFields(
+      {
+        name: '🗓️ Data e Horário',
+        value: `<t:${tsIni}:F> até <t:${tsFim}:t> (<t:${tsIni}:R>)`,
+        inline: false,
+      },
+      { name: '📍 Local / Canal', value: localInput, inline: true },
+      { name: '🎯 Participantes', value: escopoLabel, inline: true },
+      { name: '👤 Organizador(a)', value: `${autorNomeFinal} (<@${autorId}>)`, inline: true },
+      {
+        name: '📆 Google Calendar',
+        value: `O convite automático foi enviado para o seu e-mail institucional/pessoal cadastrado.\n🔗 **[Clique aqui para visualizar no Google Calendar](${resCalendar.linkTemplate})**`,
+        inline: false,
+      }
+    )
+    .setFooter({ text: 'CyberGuard UTFPR • Sincronização Automática Google Calendar' })
+    .setTimestamp();
+
+  const thread = await publicarNoCanalAvisosRestrito({
+    client,
+    guild,
+    autorId,
+    embed: embedEvento,
+    destinatarios,
+    nomeTopico: `📅 [${etiquetaTopico}] ${dataFormatada} • ${titulo}`,
+  });
+
+  let dmsEnviadas = 0;
+  await Promise.allSettled(
+    destinatarios.map(async (d) => {
+      await d.member.send({
+        content: thread
+          ? `📅 Um novo evento foi marcado para você no canal <#${config.canalAvisosId}> (tópico exclusivo: <#${thread.id}>):`
+          : `📅 Um novo evento do **CyberGuard UTFPR** foi agendado no seu Google Calendar:`,
+        embeds: [embedEvento],
+      });
+      dmsEnviadas++;
+    })
+  );
+
+  const statsEmail = await dispararEmailsDestinatarios({
+    tipo: 'evento',
+    titulo,
+    descricao,
+    escopoLabel,
+    autorNome: autorNomeFinal,
+    destinatarios,
+    dadosEvento: {
+      inicio: inicioDate,
+      fim: fimDate,
+      dataFormatada,
+      horarioFormatado,
+      local: localInput,
+      linkTemplate: resCalendar.linkTemplate,
+      uid: resCalendar.uid,
+    },
+  });
+
+  return {
+    ok: true,
+    tipo: 'evento',
+    titulo,
+    escopoLabel,
+    autorNome: autorNomeFinal,
+    destinatarios,
+    thread,
+    dmsEnviadas,
+    statsEmail,
+    resCalendar,
+    dataFormatada,
+    horarioFormatado,
+    localInput,
+  };
+}
+
+/**
+ * Dispara um registro previamente reivindicado (status = 'enviando') do banco de dados,
+ * finalizando seu status e opcionalmente notificando o autor por DM.
+ */
+async function executarEnvioRegistroAgendado(client, registro, { notificarAutorDm = false } = {}) {
+  try {
+    const guildIdAlvo = registro.guild_id || config.guildId;
+    const guild = await client.guilds.fetch(guildIdAlvo);
+    if (!guild) {
+      throw new Error('Servidor do Discord não encontrado para efetuar o envio agendado.');
+    }
+
+    const dadosEvento =
+      registro.tipo === 'evento' && registro.data_inicio
+        ? {
+            inicio: new Date(registro.data_inicio),
+            fim: registro.data_fim
+              ? new Date(registro.data_fim)
+              : new Date(new Date(registro.data_inicio).getTime() + 60 * 60 * 1000),
+            local: registro.local_evento || 'Discord • CyberGuard UTFPR',
+          }
+        : null;
+
+    const res = await executarEnvioAvisoOuEvento({
+      client,
+      guild,
+      tipo: registro.tipo,
+      escopo: registro.escopo,
+      setorAlvo: registro.setor_alvo,
+      destinatariosIds: Array.isArray(registro.destinatarios_ids) ? registro.destinatarios_ids : [],
+      titulo: registro.titulo,
+      descricao: registro.descricao,
+      autorId: registro.autor_id,
+      autorNome: registro.autor_nome,
+      dadosEvento,
+    });
+
+    if (!res.ok) {
+      await db.marcarFalhaEnvioAvisoEvento(registro.id, res.erro);
+      if (notificarAutorDm && registro.autor_id) {
+        const autorUser = await client.users.fetch(registro.autor_id).catch(() => null);
+        if (autorUser) {
+          await autorUser
+            .send({
+              content: `⚠️ O envio agendado **#${registro.id}** ("${registro.titulo}") não pôde ser disparado: ${res.erro}`,
+            })
+            .catch(() => {});
+        }
+      }
+      return res;
+    }
+
+    await db.finalizarEnvioAvisoEvento(registro.id, {
+      destinatariosIds: res.destinatarios.map((d) => d.id),
+      calendarEventId: res.resCalendar?.eventId || null,
+      calendarLink: res.resCalendar?.linkTemplate || null,
+      threadId: res.thread?.id || null,
+      emailsEnviados: res.statsEmail.enviados,
+    });
+
+    console.log(
+      `[avisos-cron] Envio agendado #${registro.id} (${registro.tipo}: "${registro.titulo}") disparado para ${res.destinatarios.length} membro(s).`
+    );
+
+    if (notificarAutorDm && registro.autor_id) {
+      const autorUser = await client.users.fetch(registro.autor_id).catch(() => null);
+      if (autorUser) {
+        const embedResumo = montarEmbedResumoEnvio(res, {
+          origemAgendada: true,
+          registroId: registro.id,
+        });
+        await autorUser.send({ embeds: [embedResumo] }).catch(() => {});
+      }
+    }
+
+    return res;
+  } catch (err) {
+    console.error(`[avisos-cron] Erro ao disparar envio agendado #${registro.id}:`, err);
+    await db.marcarFalhaEnvioAvisoEvento(registro.id, err.message || String(err)).catch(() => {});
+    if (notificarAutorDm && registro.autor_id) {
+      const autorUser = await client.users.fetch(registro.autor_id).catch(() => null);
+      if (autorUser) {
+        await autorUser
+          .send({
+            content: `❌ Ocorreu um erro ao disparar automaticamente o agendamento **#${registro.id}** ("${registro.titulo}"): ${err.message}`,
+          })
+          .catch(() => {});
+      }
+    }
+    return { ok: false, erro: err.message || 'Erro inesperado ao disparar envio agendado.' };
+  }
+}
+
+/**
+ * Varre o banco de dados em busca de avisos/eventos agendados cujo horário já chegou
+ * e dispara cada um de forma segura e atômica.
+ */
+async function processarAvisosAgendados(client) {
+  if (processandoAvisosAgendados) return 0;
+  processandoAvisosAgendados = true;
+  let processados = 0;
+
+  try {
+    const vencidos = await db.reivindicarAvisosAgendadosVencidos(10);
+    for (const registro of vencidos) {
+      await executarEnvioRegistroAgendado(client, registro, { notificarAutorDm: true });
+      processados++;
+    }
+  } catch (err) {
+    console.error('[avisos-cron] Erro ao verificar avisos/eventos agendados:', err.message);
+  } finally {
+    processandoAvisosAgendados = false;
+  }
+
+  return processados;
+}
+
+/**
+ * Inicia o agendador recorrente (a cada 1 minuto, fuso America/Sao_Paulo) responsável
+ * por disparar avisos e eventos programados.
+ */
+function iniciarCronAvisosAgendados(client) {
+  if (cronAvisosAgendadosIniciado) return;
+  cronAvisosAgendadosIniciado = true;
+
+  // Verificação inicial 10s após o boot para capturar envios que venceram durante eventual reinício
+  setTimeout(() => {
+    processarAvisosAgendados(client).catch((err) =>
+      console.error('[avisos-cron] Erro na verificação pós-boot:', err.message)
+    );
+  }, 10_000).unref();
+
+  cron.schedule(
+    '* * * * *',
+    () => {
+      processarAvisosAgendados(client).catch((err) =>
+        console.error('[avisos-cron] Erro no ciclo periódico:', err.message)
+      );
+    },
+    { timezone: TIMEZONE_BR }
+  );
+
+  console.log('[avisos-cron] Agendador de envios programados de avisos e eventos iniciado (1 em 1 min).');
+}
+
+/**
+ * Exibe a lista de envios agendados (pendentes) para líderes, RH e Presidência,
+ * com seletor interativo para enviar agora, reagendar ou cancelar.
+ */
+async function exibirEnviosAgendados(interaction) {
+  await interaction.deferReply({ ephemeral: true });
+
+  const member = interaction.member;
+  if (!ehLiderAutorizado(member)) {
+    return interaction.editReply({
+      content:
+        '❌ **Acesso restrito:** Apenas **Líderes de Setor**, **Recursos Humanos**, **Presidente** ou **Vice-Presidente** podem consultar e gerenciar envios agendados.',
+    });
+  }
+
+  const acessoGeral = temPermissaoGeralAvisos(member);
+  const setoresDoLider = acessoGeral ? [] : identificarSetoresDoMembro(member);
+  const agendados = await db.listarAvisosEventosAgendados({
+    autorId: interaction.user.id,
+    setores: setoresDoLider,
+    todos: acessoGeral,
+    limite: 25,
+  });
+
+  if (!agendados || agendados.length === 0) {
+    const embedVazio = new EmbedBuilder()
+      .setColor(0x64748b)
+      .setTitle('⏰ Envios Agendados • CyberGuard')
+      .setDescription(
+        'Não há nenhum aviso ou evento agendado pendente no momento.\n\n' +
+          'Para programar um envio, clique em **📢 Enviar Aviso** ou **📅 Marcar Evento**, preencha os dados e selecione **⏰ Agendar Envio**.'
+      )
+      .setFooter({ text: 'Visível apenas para você • CyberGuard UTFPR' })
+      .setTimestamp();
+
+    return interaction.editReply({ embeds: [embedVazio] });
+  }
+
+  const embed = new EmbedBuilder()
+    .setColor(0xf59e0b)
+    .setTitle(`⏰ Envios Agendados Pendentes (${agendados.length})`)
+    .setDescription(
+      acessoGeral
+        ? 'Exibindo todos os avisos e eventos programados no servidor. Selecione um item abaixo para **Enviar Agora**, **Reagendar** ou **Cancelar**:'
+        : 'Exibindo os avisos e eventos agendados por você ou para o seu setor. Selecione um item abaixo para **Enviar Agora**, **Reagendar** ou **Cancelar**:'
+    )
+    .setFooter({ text: 'Visível apenas para você • CyberGuard UTFPR' })
+    .setTimestamp();
+
+  for (const item of agendados.slice(0, 10)) {
+    const icone = item.tipo === 'evento' ? '📅' : '📢';
+    const tsAg = Math.floor(new Date(item.agendado_para).getTime() / 1000);
+    const escopoTxt =
+      item.escopo === 'todos'
+        ? 'Todos os Setores'
+        : item.escopo === 'setor'
+          ? `Setor: ${item.setor_alvo}`
+          : `Individual (${Array.isArray(item.destinatarios_ids) ? item.destinatarios_ids.length : 0})`;
+
+    let valor = `⏰ **Envio em:** <t:${tsAg}:F> (<t:${tsAg}:R>)\n🎯 **Destino:** ${escopoTxt} • 👤 ${item.autor_nome}`;
+    if (item.tipo === 'evento' && item.data_inicio) {
+      const tsEv = Math.floor(new Date(item.data_inicio).getTime() / 1000);
+      valor += `\n🗓️ **Evento em:** <t:${tsEv}:F>`;
+    }
+
+    embed.addFields({
+      name: `#${item.id} ${icone} ${item.titulo.slice(0, 180)}`,
+      value: valor.slice(0, 1024),
+    });
+  }
+
+  const opcoes = agendados.slice(0, 25).map((item) => {
+    const p = obterPartesDataBrasilia(new Date(item.agendado_para));
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const dataCurta = `${pad2(p.dia)}/${pad2(p.mes)} ${pad2(p.hora)}:${pad2(p.minuto)}`;
+    const escopoCurto =
+      item.escopo === 'todos'
+        ? 'Todos'
+        : item.escopo === 'setor'
+          ? item.setor_alvo
+          : 'Individual';
+
+    return {
+      label: `#${item.id} • ${item.titulo}`.slice(0, 95),
+      value: String(item.id),
+      description: `Envio: ${dataCurta} • ${escopoCurto} • Por ${item.autor_nome}`.slice(0, 95),
+      emoji: item.tipo === 'evento' ? '📅' : '📢',
+    };
+  });
+
+  const selectAgendado = new StringSelectMenuBuilder()
+    .setCustomId('avisos_sel_gerenciar_agendado')
+    .setPlaceholder('⚙️ Selecione um envio agendado para gerenciar...')
+    .addOptions(opcoes);
+
+  return interaction.editReply({
+    embeds: [embed],
+    components: [new ActionRowBuilder().addComponents(selectAgendado)],
+  });
+}
+
+/**
  * Handler central de todas as interações do módulo de Avisos e Eventos.
  */
 async function handleAvisosInteraction(interaction) {
@@ -1011,6 +1761,11 @@ async function handleAvisosInteraction(interaction) {
 
   if (interaction.isButton() && interaction.customId === 'painel_avisos_novo_evento') {
     await iniciarSelecaoDestinatarios(interaction, 'evento');
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId === 'painel_avisos_agendados') {
+    await exibirEnviosAgendados(interaction);
     return true;
   }
 
@@ -1112,7 +1867,7 @@ async function handleAvisosInteraction(interaction) {
     return true;
   }
 
-  // 6. Submissão do Modal de Aviso ou Evento
+  // 6. Submissão do Modal de Conteúdo (Aviso ou Evento) -> Exibe prévia com opção Enviar Agora vs Agendar Envio
   if (
     interaction.isModalSubmit() &&
     (interaction.customId.startsWith('modal_avisos_enviar_aviso_') ||
@@ -1149,242 +1904,526 @@ async function handleAvisosInteraction(interaction) {
       });
     }
 
-    const escopoLabel =
-      rascunho.escopo === 'todos'
-        ? 'Todos os Setores (Geral)'
-        : rascunho.escopo === 'setor'
-          ? `Setor: ${rascunho.setorAlvo}`
-          : destinatarios.length === 1
-            ? `Individual (${destinatarios[0].nome})`
-            : `Individual (${destinatarios.length} membros)`;
+    const escopoLabel = formatarEscopoLabel(rascunho.escopo, rascunho.setorAlvo, destinatarios);
+
+    let titulo;
+    let descricao;
+    let dadosEvento = null;
 
     if (!ehEvento) {
-      // --- ENVIO DE AVISO ---
-      const titulo = interaction.fields.getTextInputValue('input_aviso_titulo').trim();
-      const corpo = interaction.fields.getTextInputValue('input_aviso_corpo').trim();
+      titulo = interaction.fields.getTextInputValue('input_aviso_titulo').trim();
+      descricao = interaction.fields.getTextInputValue('input_aviso_corpo').trim();
+    } else {
+      titulo = interaction.fields.getTextInputValue('input_evento_titulo').trim();
+      const dataInput = interaction.fields.getTextInputValue('input_evento_data').trim();
+      const horarioInput = interaction.fields.getTextInputValue('input_evento_horario').trim();
+      const localInput =
+        (interaction.fields.getTextInputValue('input_evento_local') || '').trim() ||
+        'Discord • CyberGuard UTFPR';
+      descricao = interaction.fields.getTextInputValue('input_evento_descricao').trim();
 
-      const embedAviso = new EmbedBuilder()
-        .setColor(0x2563eb)
-        .setTitle(`📢 ${titulo}`)
-        .setDescription(corpo)
-        .addFields(
-          { name: '🎯 Destino / Setor', value: escopoLabel, inline: true },
-          { name: '👤 Enviado por', value: `${autorNome} (<@${interaction.user.id}>)`, inline: true }
-        )
-        .setFooter({ text: 'CyberGuard UTFPR • Comunicado Oficial Restrito ao Setor/Destinatários' })
-        .setTimestamp();
-
-      const etiquetaTopico =
-        rascunho.escopo === 'todos'
-          ? 'Geral'
-          : rascunho.escopo === 'setor'
-            ? rascunho.setorAlvo
-            : 'Individual';
-
-      const thread = await publicarNoCanalAvisosRestrito({
-        client: interaction.client,
-        guild: interaction.guild,
-        autorId: interaction.user.id,
-        embed: embedAviso,
-        destinatarios,
-        nomeTopico: `📢 [${etiquetaTopico}] ${titulo}`,
-      });
-
-      // Envia também na DM de cada membro selecionado (best-effort)
-      let dmsEnviadas = 0;
-      await Promise.allSettled(
-        destinatarios.map(async (d) => {
-          await d.member.send({
-            content: thread
-              ? `📢 Você recebeu um novo aviso no canal <#${config.canalAvisosId}> (tópico exclusivo: <#${thread.id}>):`
-              : `📢 Você recebeu um novo aviso oficial do **CyberGuard UTFPR**:`,
-            embeds: [embedAviso],
-          });
-          dmsEnviadas++;
-        })
-      );
-
-      // Envia por E-mail
-      const statsEmail = await dispararEmailsDestinatarios({
-        tipo: 'aviso',
-        titulo,
-        descricao: corpo,
-        escopoLabel,
-        autorNome,
-        destinatarios,
-      });
-
-      await db.criarAvisoOuEvento({
-        tipo: 'aviso',
-        escopo: rascunho.escopo,
-        setorAlvo: rascunho.setorAlvo,
-        destinatariosIds: destinatarios.map((d) => d.id),
-        titulo,
-        descricao: corpo,
-        threadId: thread?.id || null,
-        autorId: interaction.user.id,
-        autorNome,
-        emailsEnviados: statsEmail.enviados,
-      });
-
-      const embedResumo = new EmbedBuilder()
-        .setColor(0x22c55e)
-        .setTitle('✅ Aviso Enviado com Sucesso!')
-        .setDescription(
-          `O comunicado **${titulo}** foi entregue exclusivamente aos membros selecionados.\n\n` +
-            `• **Escopo:** ${escopoLabel}\n` +
-            `• **Destinatários no Discord:** ${destinatarios.length} membro(s)\n` +
-            `• **Tópico Restrito no Canal de Avisos:** ${thread ? `<#${thread.id}> *(visível apenas para os selecionados)*` : 'Salvo no painel individual'}\n` +
-            `• **Notificações via DM:** ${dmsEnviadas}/${destinatarios.length} entregue(s)\n` +
-            `• **E-mails Enviados:** ${statsEmail.enviados} enviado(s)` +
-            (statsEmail.semEmail > 0 ? ` *(${statsEmail.semEmail} sem e-mail cadastrado)*` : '')
-        )
-        .setTimestamp();
-
-      return interaction.editReply({ embeds: [embedResumo] });
-    }
-
-    // --- MARCAR EVENTO (GOOGLE CALENDAR) ---
-    const titulo = interaction.fields.getTextInputValue('input_evento_titulo').trim();
-    const dataInput = interaction.fields.getTextInputValue('input_evento_data').trim();
-    const horarioInput = interaction.fields.getTextInputValue('input_evento_horario').trim();
-    const localInput =
-      (interaction.fields.getTextInputValue('input_evento_local') || '').trim() ||
-      'Discord • CyberGuard UTFPR';
-    const descricao = interaction.fields.getTextInputValue('input_evento_descricao').trim();
-
-    const parsedData = parseDataHoraEvento(dataInput, horarioInput);
-    if (!parsedData.ok) {
-      return interaction.editReply({
-        content: `❌ **Erro na data ou horário do evento:** ${parsedData.erro}`,
-      });
-    }
-
-    const emailsConvidados = destinatarios
-      .map((d) => d.email)
-      .filter((e) => e && e.includes('@'));
-
-    const resCalendar = await criarEventoGoogleCalendar({
-      titulo,
-      descricao,
-      local: localInput,
-      inicio: parsedData.inicio,
-      fim: parsedData.fim,
-      emailsConvidados,
-      organizadorNome: autorNome,
-      organizadorEmail: infoAutor?.email || config.smtp.user,
-    });
-
-    const tsIni = Math.floor(parsedData.inicio.getTime() / 1000);
-    const tsFim = Math.floor(parsedData.fim.getTime() / 1000);
-
-    const embedEvento = new EmbedBuilder()
-      .setColor(0x16a34a)
-      .setTitle(`📅 Evento Agendado: ${titulo}`)
-      .setDescription(descricao)
-      .addFields(
-        {
-          name: '🗓️ Data e Horário',
-          value: `<t:${tsIni}:F> até <t:${tsFim}:t> (<t:${tsIni}:R>)`,
-          inline: false,
-        },
-        { name: '📍 Local / Canal', value: localInput, inline: true },
-        { name: '🎯 Participantes', value: escopoLabel, inline: true },
-        { name: '👤 Organizador(a)', value: `${autorNome} (<@${interaction.user.id}>)`, inline: true },
-        {
-          name: '📆 Google Calendar',
-          value: `O convite automático foi enviado para o seu e-mail institucional/pessoal cadastrado.\n🔗 **[Clique aqui para visualizar no Google Calendar](${resCalendar.linkTemplate})**`,
-          inline: false,
-        }
-      )
-      .setFooter({ text: 'CyberGuard UTFPR • Sincronização Automática Google Calendar' })
-      .setTimestamp();
-
-    const etiquetaTopico =
-      rascunho.escopo === 'todos'
-        ? 'Geral'
-        : rascunho.escopo === 'setor'
-          ? rascunho.setorAlvo
-          : 'Individual';
-
-    const thread = await publicarNoCanalAvisosRestrito({
-      client: interaction.client,
-      guild: interaction.guild,
-      autorId: interaction.user.id,
-      embed: embedEvento,
-      destinatarios,
-      nomeTopico: `📅 [${etiquetaTopico}] ${parsedData.dataFormatada} • ${titulo}`,
-    });
-
-    let dmsEnviadas = 0;
-    await Promise.allSettled(
-      destinatarios.map(async (d) => {
-        await d.member.send({
-          content: thread
-            ? `📅 Um novo evento foi marcado para você no canal <#${config.canalAvisosId}> (tópico exclusivo: <#${thread.id}>):`
-            : `📅 Um novo evento do **CyberGuard UTFPR** foi agendado no seu Google Calendar:`,
-          embeds: [embedEvento],
+      const parsedData = parseDataHoraEvento(dataInput, horarioInput);
+      if (!parsedData.ok) {
+        return interaction.editReply({
+          content: `❌ **Erro na data ou horário do evento:** ${parsedData.erro}`,
         });
-        dmsEnviadas++;
-      })
-    );
+      }
 
-    const statsEmail = await dispararEmailsDestinatarios({
-      tipo: 'evento',
-      titulo,
-      descricao,
-      escopoLabel,
-      autorNome,
-      destinatarios,
-      dadosEvento: {
+      dadosEvento = {
         inicio: parsedData.inicio,
         fim: parsedData.fim,
         dataFormatada: parsedData.dataFormatada,
         horarioFormatado: parsedData.horarioFormatado,
         local: localInput,
-        linkTemplate: resCalendar.linkTemplate,
-        uid: resCalendar.uid,
-      },
-    });
+      };
+    }
 
-    await db.criarAvisoOuEvento({
-      tipo: 'evento',
+    limparRascunhosAntigos();
+    const confirmToken = crypto.randomBytes(6).toString('hex');
+    const confirmacao = {
+      ownerId: interaction.user.id,
+      guildId: interaction.guildId,
+      tipo: ehEvento ? 'evento' : 'aviso',
       escopo: rascunho.escopo,
       setorAlvo: rascunho.setorAlvo,
-      destinatariosIds: destinatarios.map((d) => d.id),
+      destinatariosIds:
+        rascunho.escopo === 'individual'
+          ? rascunho.destinatariosIds
+          : destinatarios.map((d) => d.id),
+      escopoLabel,
+      totalDestinatarios: destinatarios.length,
+      autorNome,
       titulo,
       descricao,
-      dataInicio: parsedData.inicio,
-      dataFim: parsedData.fim,
-      localEvento: localInput,
-      calendarEventId: resCalendar.eventId,
-      calendarLink: resCalendar.linkTemplate,
-      threadId: thread?.id || null,
-      autorId: interaction.user.id,
-      autorNome,
-      emailsEnviados: statsEmail.enviados,
+      dadosEvento,
+      criadoEm: Date.now(),
+    };
+    enviosPendentesConfirmacao.set(confirmToken, confirmacao);
+
+    return interaction.editReply(montarPreviaConfirmacaoEnvio(confirmToken, confirmacao));
+  }
+
+  // 7. Botão: Enviar Agora (da prévia de confirmação)
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_confirmar_agora_')) {
+    const confirmToken = interaction.customId.slice('avisos_confirmar_agora_'.length);
+    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+
+    if (!confirmacao) {
+      await interaction.reply({
+        content: '⚠️ Esta prévia já foi processada ou expirou. Caso queira enviar novamente, clique no botão do painel.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (confirmacao.ownerId !== interaction.user.id || !ehLiderAutorizado(interaction.member)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para confirmar este envio.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    // Remove imediatamente antes do disparo para evitar clique duplo
+    enviosPendentesConfirmacao.delete(confirmToken);
+
+    await interaction.update({
+      content:
+        confirmacao.tipo === 'evento'
+          ? '⏳ Marcando evento no Google Calendar e notificando os participantes... aguarde alguns segundos.'
+          : '⏳ Enviando aviso oficial (tópico privado, DM e e-mail)... aguarde alguns segundos.',
+      embeds: [],
+      components: [],
     });
 
-    const statusApiTxt = resCalendar.sincronizadoApi
-      ? '✅ Registrado na API do Google Calendar + Convite automático `.ics` enviado'
-      : `📨 Convite automático Google Calendar (\`METHOD:REQUEST\`) enviado por e-mail (${resCalendar.motivoApi || 'API pendente'})`;
+    try {
+      const res = await executarEnvioAvisoOuEvento({
+        client: interaction.client,
+        guild: interaction.guild,
+        tipo: confirmacao.tipo,
+        escopo: confirmacao.escopo,
+        setorAlvo: confirmacao.setorAlvo,
+        destinatariosIds: confirmacao.destinatariosIds,
+        titulo: confirmacao.titulo,
+        descricao: confirmacao.descricao,
+        autorId: interaction.user.id,
+        autorNome: confirmacao.autorNome,
+        dadosEvento: confirmacao.dadosEvento,
+      });
 
-    const embedResumo = new EmbedBuilder()
-      .setColor(0x16a34a)
-      .setTitle('📅 Evento Marcado com Sucesso!')
-      .setDescription(
-        `O evento **${titulo}** foi agendado e enviado para os membros selecionados.\n\n` +
-          `• **Data e Horário:** ${parsedData.dataFormatada} • ${parsedData.horarioFormatado}\n` +
-          `• **Escopo:** ${escopoLabel} (${destinatarios.length} membro(s))\n` +
-          `• **Tópico Restrito no Canal de Avisos:** ${thread ? `<#${thread.id}> *(visível apenas para os selecionados)*` : 'Salvo no painel individual'}\n` +
-          `• **Google Calendar:** ${statusApiTxt}\n` +
-          `• **Agendas / E-mails Enviados:** ${statsEmail.enviados} convite(s) entregue(s)` +
-          (statsEmail.semEmail > 0 ? ` *(${statsEmail.semEmail} sem e-mail cadastrado)*` : '') +
-          `\n• **Notificações via DM:** ${dmsEnviadas}/${destinatarios.length} entregue(s)`
-      )
-      .setTimestamp();
+      if (!res.ok) {
+        await interaction.editReply({
+          content: `⚠️ ${res.erro}`,
+          embeds: [],
+          components: [],
+        });
+        return true;
+      }
 
-    return interaction.editReply({ embeds: [embedResumo] });
+      await db.criarAvisoOuEvento({
+        tipo: confirmacao.tipo,
+        escopo: confirmacao.escopo,
+        setorAlvo: confirmacao.setorAlvo,
+        destinatariosIds: res.destinatarios.map((d) => d.id),
+        titulo: confirmacao.titulo,
+        descricao: confirmacao.descricao,
+        dataInicio: confirmacao.dadosEvento?.inicio || null,
+        dataFim: confirmacao.dadosEvento?.fim || null,
+        localEvento: confirmacao.dadosEvento?.local || null,
+        calendarEventId: res.resCalendar?.eventId || null,
+        calendarLink: res.resCalendar?.linkTemplate || null,
+        threadId: res.thread?.id || null,
+        autorId: interaction.user.id,
+        autorNome: res.autorNome,
+        emailsEnviados: res.statsEmail.enviados,
+        status: 'enviado',
+        enviadoEm: new Date(),
+        guildId: interaction.guildId,
+      });
+
+      await interaction.editReply({
+        content: '',
+        embeds: [montarEmbedResumoEnvio(res)],
+        components: [],
+      });
+    } catch (errEnvio) {
+      console.error('[avisos] Erro ao realizar envio imediato:', errEnvio);
+      await interaction.editReply({
+        content: `❌ Ocorreu um erro ao realizar o envio: ${errEnvio.message}`,
+        embeds: [],
+        components: [],
+      });
+    }
+    return true;
+  }
+
+  // 8. Botão: Agendar Envio (da prévia de confirmação) -> abre Modal de Data e Horário
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_confirmar_agendar_')) {
+    const confirmToken = interaction.customId.slice('avisos_confirmar_agendar_'.length);
+    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+
+    if (!confirmacao) {
+      await interaction.reply({
+        content: '⚠️ Esta prévia já foi processada ou expirou. Clique novamente no botão do painel para iniciar um novo envio.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (confirmacao.ownerId !== interaction.user.id || !ehLiderAutorizado(interaction.member)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para agendar este envio.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    await exibirModalAgendamento(interaction, {
+      customId: `modal_avisos_agendar_${confirmToken}`,
+      tituloModal: '⏰ Agendar Envio (Horário de Brasília)',
+    });
+    return true;
+  }
+
+  // 9. Botão: Cancelar (da prévia de confirmação)
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_confirmar_cancelar_')) {
+    const confirmToken = interaction.customId.slice('avisos_confirmar_cancelar_'.length);
+    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+
+    if (confirmacao && confirmacao.ownerId !== interaction.user.id) {
+      await interaction.reply({
+        content: '❌ Apenas quem criou esta prévia pode cancelá-la.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    enviosPendentesConfirmacao.delete(confirmToken);
+    await interaction.update({
+      content: '🗑️ Envio cancelado. Nenhum aviso, evento ou e-mail foi disparado.',
+      embeds: [],
+      components: [],
+    });
+    return true;
+  }
+
+  // 10. Submissão do Modal de Agendamento (salva no PostgreSQL com status = 'agendado')
+  if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_agendar_')) {
+    const confirmToken = interaction.customId.slice('modal_avisos_agendar_'.length);
+    const confirmacao = enviosPendentesConfirmacao.get(confirmToken);
+
+    if (!confirmacao) {
+      await interaction.reply({
+        content: '⚠️ Esta prévia já foi enviada/agendada ou expirou. Inicie novamente pelo painel se precisar criar outro agendamento.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (confirmacao.ownerId !== interaction.user.id || !ehLiderAutorizado(interaction.member)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para concluir este agendamento.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    const dataAgInput = interaction.fields.getTextInputValue('input_agendar_data').trim();
+    const horarioAgInput = interaction.fields.getTextInputValue('input_agendar_horario').trim();
+    const parsedAg = parseDataHoraAgendamento(dataAgInput, horarioAgInput);
+
+    if (!parsedAg.ok) {
+      // Mantém a prévia intacta e clicável para corrigir sem redigitar o conteúdo
+      await interaction.reply({
+        content:
+          `❌ **Erro na data/horário de agendamento:** ${parsedAg.erro}\n\n` +
+          '💡 *Seu conteúdo continua salvo na prévia acima — basta clicar novamente em **⏰ Agendar Envio** para tentar outra data/horário.*',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    // Consome a prévia somente após validar a data/horário
+    enviosPendentesConfirmacao.delete(confirmToken);
+
+    if (interaction.isFromMessage()) {
+      await interaction.deferUpdate();
+    } else {
+      await interaction.deferReply({ ephemeral: true });
+    }
+
+    const registro = await db.criarAvisoOuEvento({
+      tipo: confirmacao.tipo,
+      escopo: confirmacao.escopo,
+      setorAlvo: confirmacao.setorAlvo,
+      destinatariosIds: confirmacao.destinatariosIds,
+      titulo: confirmacao.titulo,
+      descricao: confirmacao.descricao,
+      dataInicio: confirmacao.dadosEvento?.inicio || null,
+      dataFim: confirmacao.dadosEvento?.fim || null,
+      localEvento: confirmacao.dadosEvento?.local || null,
+      autorId: interaction.user.id,
+      autorNome: confirmacao.autorNome,
+      emailsEnviados: 0,
+      status: 'agendado',
+      agendadoPara: parsedAg.dataHora,
+      enviadoEm: null,
+      guildId: confirmacao.guildId || interaction.guildId,
+    });
+
+    let alertaExtra = null;
+    if (
+      confirmacao.tipo === 'evento' &&
+      confirmacao.dadosEvento?.inicio &&
+      parsedAg.dataHora.getTime() >= new Date(confirmacao.dadosEvento.inicio).getTime()
+    ) {
+      alertaExtra =
+        '⚠️ **Atenção:** o horário de disparo programado é igual ou posterior ao início do evento. Se quiser ajustar, clique em **🕒 Reagendar** abaixo.';
+    }
+
+    const embedAgendado = montarEmbedDetalheAgendado(registro, {
+      tituloHeader: `⏰ Envio Agendado com Sucesso! (#${registro.id})`,
+      alertaExtra,
+    });
+
+    await interaction.editReply({
+      content: '',
+      embeds: [embedAgendado],
+      components: [montarBotoesItemAgendado(registro.id)],
+    });
+    return true;
+  }
+
+  // 11. Seleção de um item agendado no menu "Envios Agendados"
+  if (interaction.isStringSelectMenu() && interaction.customId === 'avisos_sel_gerenciar_agendado') {
+    await interaction.deferReply({ ephemeral: true });
+
+    const itemId = parseInt(interaction.values[0], 10);
+    const registro = await db.obterAvisoEventoPorId(itemId);
+
+    if (!registro) {
+      return interaction.editReply({ content: '⚠️ Agendamento não encontrado.' });
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      return interaction.editReply({
+        content: '❌ Você não possui permissão para gerenciar este agendamento.',
+      });
+    }
+
+    if (registro.status !== 'agendado') {
+      return interaction.editReply({
+        content: `ℹ️ O item **#${registro.id}** já não está pendente (status atual: **${registro.status}**).`,
+      });
+    }
+
+    return interaction.editReply({
+      embeds: [montarEmbedDetalheAgendado(registro)],
+      components: [montarBotoesItemAgendado(registro.id)],
+    });
+  }
+
+  // 12. Botão: Enviar Agora em um item já agendado
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_agendado_enviar_')) {
+    const itemId = parseInt(interaction.customId.slice('avisos_agendado_enviar_'.length), 10);
+    const registro = await db.obterAvisoEventoPorId(itemId);
+
+    if (!registro) {
+      await interaction.reply({ content: '⚠️ Agendamento não encontrado.', ephemeral: true });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para disparar este agendamento.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    const reivindicado = await db.reivindicarAvisoAgendadoPorId(itemId);
+    if (!reivindicado) {
+      await interaction.update({
+        content: `ℹ️ O agendamento **#${itemId}** já foi disparado, cancelado ou está em processamento.`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    await interaction.update({
+      content: `⏳ Disparando envio agendado **#${itemId}** agora... aguarde alguns segundos.`,
+      embeds: [],
+      components: [],
+    });
+
+    const res = await executarEnvioRegistroAgendado(interaction.client, reivindicado, {
+      notificarAutorDm: false,
+    });
+
+    if (!res.ok) {
+      await interaction.editReply({
+        content: `❌ Não foi possível disparar o agendamento **#${itemId}**: ${res.erro}`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    await interaction.editReply({
+      content: '',
+      embeds: [montarEmbedResumoEnvio(res)],
+      components: [],
+    });
+    return true;
+  }
+
+  // 13. Botão: Reagendar um item agendado -> abre Modal pré-preenchido
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_agendado_reagendar_')) {
+    const itemId = parseInt(interaction.customId.slice('avisos_agendado_reagendar_'.length), 10);
+    const registro = await db.obterAvisoEventoPorId(itemId);
+
+    if (!registro || registro.status !== 'agendado') {
+      await interaction.reply({
+        content: '⚠️ Este agendamento não está mais pendente e não pode ser reagendado.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para reagendar este item.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    let dataPadrao = '';
+    let horarioPadrao = '';
+    if (registro.agendado_para) {
+      const p = obterPartesDataBrasilia(new Date(registro.agendado_para));
+      const pad2 = (n) => String(n).padStart(2, '0');
+      dataPadrao = `${pad2(p.dia)}/${pad2(p.mes)}/${p.ano}`;
+      horarioPadrao = `${pad2(p.hora)}:${pad2(p.minuto)}`;
+    }
+
+    await exibirModalAgendamento(interaction, {
+      customId: `modal_avisos_reagendar_${itemId}`,
+      tituloModal: `🕒 Reagendar Envio #${itemId}`,
+      dataPadrao,
+      horarioPadrao,
+    });
+    return true;
+  }
+
+  // 14. Submissão do Modal de Reagendamento
+  if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_reagendar_')) {
+    const itemId = parseInt(interaction.customId.slice('modal_avisos_reagendar_'.length), 10);
+    const dataAgInput = interaction.fields.getTextInputValue('input_agendar_data').trim();
+    const horarioAgInput = interaction.fields.getTextInputValue('input_agendar_horario').trim();
+    const parsedAg = parseDataHoraAgendamento(dataAgInput, horarioAgInput);
+
+    if (!parsedAg.ok) {
+      await interaction.reply({
+        content: `❌ **Erro na nova data/horário:** ${parsedAg.erro}`,
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (interaction.isFromMessage()) {
+      await interaction.deferUpdate();
+    } else {
+      await interaction.deferReply({ ephemeral: true });
+    }
+
+    const registro = await db.obterAvisoEventoPorId(itemId);
+    if (!registro || registro.status !== 'agendado') {
+      await interaction.editReply({
+        content: '⚠️ Este agendamento não está mais pendente e não pode ser reagendado.',
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.editReply({
+        content: '❌ Você não possui permissão para reagendar este item.',
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const atualizado = await db.reagendarAvisoEvento(itemId, parsedAg.dataHora);
+    if (!atualizado) {
+      await interaction.editReply({
+        content: `⚠️ O agendamento **#${itemId}** já foi disparado ou cancelado antes do reagendamento.`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    let alertaExtra = null;
+    if (
+      atualizado.tipo === 'evento' &&
+      atualizado.data_inicio &&
+      parsedAg.dataHora.getTime() >= new Date(atualizado.data_inicio).getTime()
+    ) {
+      alertaExtra =
+        '⚠️ **Atenção:** o novo horário de envio é igual ou posterior ao início do evento.';
+    }
+
+    await interaction.editReply({
+      content: '',
+      embeds: [
+        montarEmbedDetalheAgendado(atualizado, {
+          tituloHeader: `🕒 Agendamento #${atualizado.id} Reagendado!`,
+          alertaExtra,
+        }),
+      ],
+      components: [montarBotoesItemAgendado(atualizado.id)],
+    });
+    return true;
+  }
+
+  // 15. Botão: Cancelar Agendamento
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_agendado_cancelar_')) {
+    const itemId = parseInt(interaction.customId.slice('avisos_agendado_cancelar_'.length), 10);
+    const registro = await db.obterAvisoEventoPorId(itemId);
+
+    if (!registro) {
+      await interaction.reply({ content: '⚠️ Agendamento não encontrado.', ephemeral: true });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para cancelar este agendamento.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    const cancelado = await db.cancelarAvisoEventoAgendado(itemId);
+    if (!cancelado) {
+      await interaction.update({
+        content: `ℹ️ O agendamento **#${itemId}** já havia sido disparado ou cancelado.`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    await interaction.update({
+      content: `🗑️ Agendamento **#${cancelado.id}** ("${cancelado.titulo}") cancelado com sucesso! Nenhum comunicado ou convite será disparado.`,
+      embeds: [],
+      components: [],
+    });
+    return true;
   }
 
   return false;
@@ -1397,4 +2436,6 @@ module.exports = {
   montarPainelAvisos,
   garantirPainelAvisos,
   handleAvisosInteraction,
+  iniciarCronAvisosAgendados,
+  processarAvisosAgendados,
 };

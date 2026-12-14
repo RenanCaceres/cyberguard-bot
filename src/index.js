@@ -67,6 +67,7 @@ client.once('ready', async () => {
   geminiService.iniciarMonitoramentoGemini();
   suporteDuvidas.garantirPainelDuvidas(client).catch((e) => console.error('[suporte] Erro no painel de dúvidas:', e));
   avisos.garantirPainelAvisos(client).catch((e) => console.error('[avisos] Erro no painel de avisos:', e));
+  avisos.iniciarCronAvisosAgendados(client);
   ponto.init(client)
     .then(() => kovLogs.init(client))
     .catch((e) => console.error('[ponto] init:', e));

@@ -353,9 +353,12 @@ async function gerarDocumentacaoCompleta() {
   doc.listaItem('Google Calendar API v3: eventos com data e hora informados pelo líder são criados diretamente na agenda institucional (GOOGLE_CALENDAR_ID), vinculando participantes resolvidos por e-mail.');
   doc.listaItem('Convite Universal iCalendar (.ics): anexa arquivo no padrão RFC 5545 (METHOD:REQUEST) com PRODID, UID criptográfico, fuso horário America/Sao_Paulo e botões de confirmação nativos no e-mail.');
 
-  doc.subsecao('9.3. Distribuição Multicanal Simultânea e Consulta "Meus Avisos"');
+  doc.subsecao('9.3. Envio Imediato ou Agendado, Gestão e Consulta "Meus Avisos"');
+  doc.listaItem('Prévia e Escolha do Momento de Envio: após o preenchimento do modal de Aviso ou Evento, o bot exibe uma prévia privada com os botões "🚀 Enviar Agora" (disparo imediato), "⏰ Agendar Envio" (data e horário no fuso America/Sao_Paulo, aceitando DD/MM/AAAA, hoje ou amanhã) e "❌ Cancelar".');
+  doc.listaItem('Agendador Persistente em Banco & Cron (1 min): itens agendados ficam salvos em avisos_eventos com status = "agendado" e são reivindicados atomicamente (FOR UPDATE SKIP LOCKED) pelo cron a cada minuto, executando todo o pipeline multicanal (Tópico Privado, DM, E-mail e Google Calendar) e enviando resumo de confirmação na DM do autor.');
+  doc.listaItem('Botão "⏰ Envios Agendados": restrito a Líderes, RH e Presidência, permite listar a fila programada e acionar Enviar Agora, Reagendar ou Cancelar Agendamento.');
   doc.listaItem('Tríplice Notificação: publicação no tópico privado + mensagem direta individual (DM) com embed detalhado + despacho de e-mail institucional responsivo.');
-  doc.listaItem('Botão "📬 Meus Avisos & Eventos": permite que qualquer membro consulte instantaneamente na mensagem efêmera seus avisos pendentes e compromissos agendados.');
+  doc.listaItem('Botão "📬 Meus Avisos & Eventos": permite que qualquer membro consulte instantaneamente na mensagem efêmera apenas avisos e compromissos já enviados.');
 
   // =========================================================================
   // SEÇÃO 10: HIERARQUIA VISUAL, CARTÕES E GOVERNANÇA DE SAÍDAS
@@ -416,7 +419,7 @@ async function gerarDocumentacaoCompleta() {
       ['advertencias_argumentos', 'PK id, FK advertencia_id', 'Histórico cronológico de todas as rodadas de réplicas e contra-argumentos.'],
       ['atas_reuniao', 'PK id, IDX guild_id, finalizado_em', 'Atas geradas pelo Gemini AI, transcrição, participantes JSONB, caminho do PDF e controle de backup de áudio (7 dias).'],
       ['duvidas_suporte', 'PK id, UNIQUE codigo', 'Protocolos #DUVIDA-XXXX de suporte com a liderança, assunto, dúvida, remetente, status e trâmite por e-mail/DM.'],
-      ['avisos_eventos', 'PK id, IDX setor, data_evento', 'Registro de avisos oficiais, threads privadas vinculadas, eventos no Google Calendar e status de entrega.'],
+      ['avisos_eventos', 'PK id, IDX criado_em, IDX agendados', 'Registro de avisos/eventos, status (agendado/enviando/enviado/cancelado/falhou), agendado_para, enviado_em, threads privadas e Google Calendar.'],
       ['links_encurtados', 'PK id, IDX discord_id', 'Cache e histórico de links encurtados (is.gd / TinyURL), canal_id e origem (auto ou comando).'],
     ]
   );
@@ -430,6 +433,7 @@ async function gerarDocumentacaoCompleta() {
     ],
     [
       ['Monitoramento IMAP Declarações', '* * * * * (a cada 1 min) + 10s boot', 'Busca respostas de e-mail com #DECL-, baixa o PDF assinado pelo coordenador, arquiva, entrega na DM e avisa o RH.'],
+      ['Avisos & Eventos Agendados', '* * * * * (a cada 1 min) + 10s boot', 'Reivindica atomicamente avisos/eventos com agendado_para <= now(), dispara Discord/DM/E-mail/Calendar e notifica o autor na DM.'],
       ['Tick do Ponto & Metas', 'A cada 3 min (setInterval) + 20s boot', 'Envia checks de 1h de inatividade, encerra inativos/teto (8h), atualiza Ranking ao vivo e fecha metas semanais aos domingos.'],
       ['Sync Retry KoV -> Sheets', 'A cada 15 min (setInterval) + 5s debounce', 'Reenvia para o Google Sheets eventuais sessões importadas do KoV com sheet_ok = false.'],
       ['Limpeza de Backups de Áudio', '0 4 * * * (diário às 04:00) + boot', 'Remove pastas de áudio de reuniões com mais de 7 dias ou cuja ata já expirou (audio_expira_em).'],
