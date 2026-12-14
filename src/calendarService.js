@@ -58,15 +58,23 @@ function parseDataHoraEvento(dataTexto, horarioTexto) {
     };
   }
 
-  // Regex para "19:00 - 20:30", "19h às 20h30", "14h às 16h", "19:00 as 21:00", "19:00", "19h"
-  const matchHorario = horarioLimpo.match(
-    /^(\d{1,2})(?:[:hH](\d{2})?)?\s*(?:(?:-|–|—|a|às|as|ate|até)\s*(\d{1,2})(?:[:hH](\d{2})?)?)?$/i
+  // Aceita formatos naturais em português: "19:00 - 20:30", "19h às 20h30", "19hrs", "19hs",
+  // "19 horas", "19:00h", "19h30min", "às 19h", "a partir das 19hrs", "19hrs até 22hrs", etc.
+  const horarioNormalizado = horarioLimpo
+    .replace(/^(?:a\s+partir\s+d[ae]s?|às|as|das|de)\s+/i, '')
+    .trim();
+
+  const TOKEN_HORA = '(\\d{1,2})(?:\\s*(?::|h(?:rs?|s|oras?)?)\\s*(\\d{2})?(?:\\s*(?:min|m|h(?:rs?|s|oras?)?))?)?';
+  const REGEX_INTERVALO = new RegExp(
+    `^${TOKEN_HORA}(?:\\s*(?:-|–|—|a|às|as|ate|até)\\s*${TOKEN_HORA})?$`,
+    'i'
   );
+  const matchHorario = horarioNormalizado.match(REGEX_INTERVALO);
 
   if (!matchHorario) {
     return {
       ok: false,
-      erro: 'Formato de horário inválido. Use **HH:MM - HH:MM** (ex.: `19:00 - 20:30` ou `19:00`).',
+      erro: 'Formato de horário inválido. Use ex.: `19:00 - 20:30`, `19:00`, `19h` ou `19hrs`.',
     };
   }
 
@@ -240,11 +248,16 @@ function parseDataHoraAgendamento(dataTexto, horarioTexto, agoraRef = new Date()
     };
   }
 
-  const matchHorario = horarioLimpo.match(/^(\d{1,2})(?:[:hH](\d{2})?)?$/);
+  const horarioNorm = horarioLimpo
+    .replace(/^(?:a\s+partir\s+d[ae]s?|às|as)\s+/i, '')
+    .trim();
+  const matchHorario = horarioNorm.match(
+    /^(\d{1,2})(?:\s*(?::|h(?:rs?|s|oras?)?)\s*(\d{2})?(?:\s*(?:min|m|h(?:rs?|s|oras?)?))?)?$/i
+  );
   if (!matchHorario) {
     return {
       ok: false,
-      erro: 'Formato de horário inválido. Use **HH:MM** (ex.: `09:00`, `14:30` ou `18h`).',
+      erro: 'Formato de horário inválido. Use **HH:MM** (ex.: `09:00`, `14:30`, `18h` ou `19hrs`).',
     };
   }
 

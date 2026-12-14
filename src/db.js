@@ -1260,6 +1260,56 @@ async function reagendarAvisoEvento(id, novaDataAgendamento) {
   return rows[0] || null;
 }
 
+async function atualizarAvisoAgendadoTexto(id, { titulo, descricao, enviarAviso = true }) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET titulo = $2,
+         descricao = $3,
+         enviar_aviso = $4
+     WHERE id = $1 AND status = 'agendado'
+     RETURNING *`,
+    [Number(id), titulo, descricao, Boolean(enviarAviso)]
+  );
+  return rows[0] || null;
+}
+
+async function atualizarEventoAgendado(
+  id,
+  {
+    marcarEvento,
+    tipo,
+    tituloEvento = null,
+    descricaoEvento = null,
+    dataInicio = null,
+    dataFim = null,
+    localEvento = null,
+  }
+) {
+  const { rows } = await pool.query(
+    `UPDATE avisos_eventos
+     SET marcar_evento = $2,
+         tipo = $3,
+         titulo_evento = $4,
+         descricao_evento = $5,
+         data_inicio = $6,
+         data_fim = $7,
+         local_evento = $8
+     WHERE id = $1 AND status = 'agendado'
+     RETURNING *`,
+    [
+      Number(id),
+      Boolean(marcarEvento),
+      tipo,
+      tituloEvento,
+      descricaoEvento,
+      dataInicio,
+      dataFim,
+      localEvento,
+    ]
+  );
+  return rows[0] || null;
+}
+
 async function salvarRascunhoAviso(token, ownerId, payload) {
   await pool.query(
     `INSERT INTO avisos_rascunhos (token, owner_id, payload, criado_em, atualizado_em)
@@ -1487,6 +1537,8 @@ module.exports = {
   marcarFalhaEnvioAvisoEvento,
   cancelarAvisoEventoAgendado,
   reagendarAvisoEvento,
+  atualizarAvisoAgendadoTexto,
+  atualizarEventoAgendado,
   salvarRascunhoAviso,
   obterRascunhoAviso,
   removerRascunhoAviso,

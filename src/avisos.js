@@ -1464,7 +1464,7 @@ async function exibirModalVincularEvento(interaction, confirmToken, confirmacao)
   const inputHorario = new TextInputBuilder()
     .setCustomId('input_evento_horario')
     .setLabel('Horário (HH:MM - HH:MM ou HH:MM)')
-    .setPlaceholder('Ex.: 19:00 - 21:00 (ou apenas 19:00 para 1h)')
+    .setPlaceholder('Ex.: 19:00, 19h, 19hrs ou 19:00 - 22:00')
     .setStyle(TextInputStyle.Short)
     .setMinLength(2)
     .setMaxLength(30)
@@ -1755,10 +1755,18 @@ function montarPreviaConfirmacaoEnvio(confirmToken, confirmacao) {
 }
 
 /**
- * Monta os botões de gerenciamento de um item agendado (Enviar Agora / Reagendar / Cancelar).
+ * Monta as fileiras de botões de gerenciamento de um item agendado:
+ *  - Linha 1: Enviar Agora / Reagendar / Cancelar Agendamento
+ *  - Linha 2: Editar Aviso (ou Vincular Aviso) / Vincular ou Editar Evento (Calendar) / Remover Evento
  */
-function montarBotoesItemAgendado(itemId) {
-  return new ActionRowBuilder().addComponents(
+function montarBotoesItemAgendado(registroOrId) {
+  const isObj = registroOrId && typeof registroOrId === 'object';
+  const itemId = isObj ? registroOrId.id : registroOrId;
+  const { enviarAviso, marcarEvento } = isObj
+    ? resolverFlagsRegistroDb(registroOrId)
+    : { enviarAviso: true, marcarEvento: false };
+
+  const rowAcoes = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`avisos_agendado_enviar_${itemId}`)
       .setLabel('Enviar Agora')
@@ -1775,6 +1783,31 @@ function montarBotoesItemAgendado(itemId) {
       .setStyle(ButtonStyle.Danger)
       .setEmoji('🗑️')
   );
+
+  const rowEdicao = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`avisos_agendado_editar_aviso_${itemId}`)
+      .setLabel(enviarAviso ? 'Editar Aviso' : 'Vincular Aviso')
+      .setStyle(ButtonStyle.Secondary)
+      .setEmoji(enviarAviso ? '✏️' : '⬜'),
+    new ButtonBuilder()
+      .setCustomId(`avisos_agendado_editar_evento_${itemId}`)
+      .setLabel(marcarEvento ? 'Editar Evento (Calendar)' : 'Vincular Evento (Calendar)')
+      .setStyle(marcarEvento ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      .setEmoji(marcarEvento ? '📅' : '⬜')
+  );
+
+  if (marcarEvento && enviarAviso) {
+    rowEdicao.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`avisos_agendado_remover_evento_${itemId}`)
+        .setLabel('Remover Evento')
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji('✖️')
+    );
+  }
+
+  return [rowAcoes, rowEdicao];
 }
 
 /**
@@ -3376,7 +3409,7 @@ async function handleAvisosInteraction(interaction) {
     await interaction.editReply({
       content: '',
       embeds: [embedAgendado],
-      components: [montarBotoesItemAgendado(registro.id)],
+      components: montarBotoesItemAgendado(registro),
       files: [],
       attachments: [],
     });
@@ -3408,7 +3441,7 @@ async function handleAvisosInteraction(interaction) {
 
     return interaction.editReply({
       embeds: [montarEmbedDetalheAgendado(registro)],
-      components: [montarBotoesItemAgendado(registro.id)],
+      components: montarBotoesItemAgendado(registro),
     });
   }
 
@@ -3574,7 +3607,348 @@ async function handleAvisosInteraction(interaction) {
           alertaExtra,
         }),
       ],
-      components: [montarBotoesItemAgendado(atualizado.id)],
+      components: montarBotoesItemAgendado(atualizado),
+    });
+    return true;
+  }
+
+  // 14B. Botão: Editar ou Vincular Aviso em um agendamento pendente
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_agendado_editar_aviso_')) {
+    const itemId = parseInt(interaction.customId.slice('avisos_agendado_editar_aviso_'.length), 10);
+    const registro = await db.obterAvisoEventoPorId(itemId);
+
+    if (!registro || registro.status !== 'agendado') {
+      await interaction.reply({
+        content: '⚠️ Este agendamento não está mais pendente e não pode ser editado.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para editar este agendamento.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId(`modal_avisos_agendado_aviso_${itemId}`)
+      .setTitle(`✏️ Editar Aviso #${itemId}`.slice(0, 45));
+
+    const inputTitulo = new TextInputBuilder()
+      .setCustomId('input_aviso_titulo')
+      .setLabel('Título do Aviso')
+      .setStyle(TextInputStyle.Short)
+      .setMinLength(3)
+      .setMaxLength(150)
+      .setRequired(true)
+      .setValue(String(registro.titulo || '').slice(0, 150));
+
+    const inputCorpo = new TextInputBuilder()
+      .setCustomId('input_aviso_corpo')
+      .setLabel('Corpo do Texto (Mensagem do Aviso)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setMinLength(5)
+      .setMaxLength(3500)
+      .setRequired(true)
+      .setValue(String(registro.descricao || '').slice(0, 3500));
+
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(inputTitulo),
+      new ActionRowBuilder().addComponents(inputCorpo)
+    );
+
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  // 14C. Submissão do Modal: Editar/Vincular Aviso em agendamento pendente
+  if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_agendado_aviso_')) {
+    const itemId = parseInt(interaction.customId.slice('modal_avisos_agendado_aviso_'.length), 10);
+    if (interaction.isFromMessage()) {
+      await interaction.deferUpdate();
+    } else {
+      await interaction.deferReply({ ephemeral: true });
+    }
+
+    const registro = await db.obterAvisoEventoPorId(itemId);
+    if (!registro || registro.status !== 'agendado') {
+      await interaction.editReply({
+        content: '⚠️ Este agendamento não está mais pendente.',
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.editReply({
+        content: '❌ Você não possui permissão para editar este agendamento.',
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const titulo = interaction.fields.getTextInputValue('input_aviso_titulo').trim();
+    const descricao = interaction.fields.getTextInputValue('input_aviso_corpo').trim();
+    const atualizado = await db.atualizarAvisoAgendadoTexto(itemId, {
+      titulo,
+      descricao,
+      enviarAviso: true,
+    });
+
+    if (!atualizado) {
+      await interaction.editReply({
+        content: `⚠️ O agendamento **#${itemId}** já foi disparado ou cancelado.`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    await interaction.editReply({
+      content: '',
+      embeds: [
+        montarEmbedDetalheAgendado(atualizado, {
+          tituloHeader: `✏️ Aviso do Agendamento #${atualizado.id} Atualizado!`,
+        }),
+      ],
+      components: montarBotoesItemAgendado(atualizado),
+    });
+    return true;
+  }
+
+  // 14D. Botão: Vincular ou Editar Evento (Google Calendar) em um agendamento pendente
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_agendado_editar_evento_')) {
+    const itemId = parseInt(interaction.customId.slice('avisos_agendado_editar_evento_'.length), 10);
+    const registro = await db.obterAvisoEventoPorId(itemId);
+
+    if (!registro || registro.status !== 'agendado') {
+      await interaction.reply({
+        content: '⚠️ Este agendamento não está mais pendente e não pode ser editado.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para editar este agendamento.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    const { marcarEvento } = resolverFlagsRegistroDb(registro);
+    const modal = new ModalBuilder()
+      .setCustomId(`modal_avisos_agendado_evento_${itemId}`)
+      .setTitle(`📅 Evento Calendar #${itemId}`.slice(0, 45));
+
+    const inputTitulo = new TextInputBuilder()
+      .setCustomId('input_evento_titulo')
+      .setLabel('Título do Evento')
+      .setPlaceholder('Ex.: Confraternização CyberGuard')
+      .setStyle(TextInputStyle.Short)
+      .setMinLength(3)
+      .setMaxLength(150)
+      .setRequired(true)
+      .setValue(String(registro.titulo_evento || registro.titulo || '').slice(0, 150));
+
+    const inputData = new TextInputBuilder()
+      .setCustomId('input_evento_data')
+      .setLabel('Data do Evento (DD/MM/AAAA)')
+      .setPlaceholder('Ex.: 16/12/2026')
+      .setStyle(TextInputStyle.Short)
+      .setMinLength(4)
+      .setMaxLength(20)
+      .setRequired(true);
+
+    const inputHorario = new TextInputBuilder()
+      .setCustomId('input_evento_horario')
+      .setLabel('Horário (ex.: 19:00, 19h, 19hrs, 19h - 22h)')
+      .setPlaceholder('Ex.: 19:00 ou 19:00 - 22:00')
+      .setStyle(TextInputStyle.Short)
+      .setMinLength(1)
+      .setMaxLength(35)
+      .setRequired(true);
+
+    if (marcarEvento && registro.data_inicio) {
+      const fmt = formatarDataHoraEventoBrasilia(
+        new Date(registro.data_inicio),
+        registro.data_fim ? new Date(registro.data_fim) : null
+      );
+      inputData.setValue(fmt.dataFormatada);
+      inputHorario.setValue(fmt.horarioFormatado.replace(' às ', ' - '));
+    }
+
+    const inputLocal = new TextInputBuilder()
+      .setCustomId('input_evento_local')
+      .setLabel('Local ou Link da Reunião (Opcional)')
+      .setPlaceholder('Ex.: Casa do Prof. André / Discord / Google Meet')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(200);
+    if (registro.local_evento && registro.local_evento !== 'Discord • CyberGuard UTFPR') {
+      inputLocal.setValue(String(registro.local_evento).slice(0, 200));
+    }
+
+    const inputDesc = new TextInputBuilder()
+      .setCustomId('input_evento_descricao')
+      .setLabel('Pauta no Calendar (Opcional)')
+      .setPlaceholder('Se deixar em branco, usará automaticamente o texto do aviso.')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(false)
+      .setMaxLength(2500);
+    if (registro.descricao_evento && registro.descricao_evento !== registro.descricao) {
+      inputDesc.setValue(String(registro.descricao_evento).slice(0, 2500));
+    }
+
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(inputTitulo),
+      new ActionRowBuilder().addComponents(inputData),
+      new ActionRowBuilder().addComponents(inputHorario),
+      new ActionRowBuilder().addComponents(inputLocal),
+      new ActionRowBuilder().addComponents(inputDesc)
+    );
+
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  // 14E. Submissão do Modal: Vincular/Editar Evento em agendamento pendente
+  if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_avisos_agendado_evento_')) {
+    const itemId = parseInt(interaction.customId.slice('modal_avisos_agendado_evento_'.length), 10);
+    const tituloEv = interaction.fields.getTextInputValue('input_evento_titulo').trim();
+    const dataInput = interaction.fields.getTextInputValue('input_evento_data').trim();
+    const horarioInput = interaction.fields.getTextInputValue('input_evento_horario').trim();
+    const localInput =
+      (interaction.fields.getTextInputValue('input_evento_local') || '').trim() ||
+      'Discord • CyberGuard UTFPR';
+    const descCustom = (interaction.fields.getTextInputValue('input_evento_descricao') || '').trim();
+
+    const parsedData = parseDataHoraEvento(dataInput, horarioInput);
+    if (!parsedData.ok) {
+      await interaction.reply({
+        content: `❌ **Erro na data ou horário do evento:** ${parsedData.erro}`,
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    if (interaction.isFromMessage()) {
+      await interaction.deferUpdate();
+    } else {
+      await interaction.deferReply({ ephemeral: true });
+    }
+
+    const registro = await db.obterAvisoEventoPorId(itemId);
+    if (!registro || registro.status !== 'agendado') {
+      await interaction.editReply({
+        content: '⚠️ Este agendamento não está mais pendente.',
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.editReply({
+        content: '❌ Você não possui permissão para editar este agendamento.',
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    const atualizado = await db.atualizarEventoAgendado(itemId, {
+      marcarEvento: true,
+      tipo: 'evento',
+      tituloEvento: tituloEv,
+      descricaoEvento: descCustom || registro.descricao || tituloEv,
+      dataInicio: parsedData.inicio,
+      dataFim: parsedData.fim,
+      localEvento: localInput,
+    });
+
+    if (!atualizado) {
+      await interaction.editReply({
+        content: `⚠️ O agendamento **#${itemId}** já foi disparado ou cancelado.`,
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+
+    let alertaExtra = null;
+    if (
+      atualizado.agendado_para &&
+      new Date(atualizado.agendado_para).getTime() >= parsedData.inicio.getTime()
+    ) {
+      alertaExtra =
+        '⚠️ **Atenção:** o horário de disparo programado é igual ou posterior ao início do evento.';
+    }
+
+    await interaction.editReply({
+      content: '',
+      embeds: [
+        montarEmbedDetalheAgendado(atualizado, {
+          tituloHeader: `📅 Evento Vinculado ao Agendamento #${atualizado.id}!`,
+          alertaExtra,
+        }),
+      ],
+      components: montarBotoesItemAgendado(atualizado),
+    });
+    return true;
+  }
+
+  // 14F. Botão: Remover Evento de um agendamento combinado (mantendo o aviso)
+  if (interaction.isButton() && interaction.customId.startsWith('avisos_agendado_remover_evento_')) {
+    const itemId = parseInt(interaction.customId.slice('avisos_agendado_remover_evento_'.length), 10);
+    const registro = await db.obterAvisoEventoPorId(itemId);
+
+    if (!registro || registro.status !== 'agendado') {
+      await interaction.reply({ content: '⚠️ Este agendamento não está mais pendente.', ephemeral: true });
+      return true;
+    }
+
+    if (!podeGerenciarItemAgendado(interaction.member, registro)) {
+      await interaction.reply({
+        content: '❌ Você não possui permissão para editar este agendamento.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    const { enviarAviso } = resolverFlagsRegistroDb(registro);
+    if (!enviarAviso) {
+      await interaction.reply({
+        content: '⚠️ Este agendamento é somente de evento; use **🗑️ Cancelar Agendamento** se quiser removê-lo.',
+        ephemeral: true,
+      });
+      return true;
+    }
+
+    const atualizado = await db.atualizarEventoAgendado(itemId, {
+      marcarEvento: false,
+      tipo: 'aviso',
+      tituloEvento: null,
+      descricaoEvento: null,
+      dataInicio: null,
+      dataFim: null,
+      localEvento: null,
+    });
+
+    await interaction.update({
+      content: '',
+      embeds: [
+        montarEmbedDetalheAgendado(atualizado, {
+          tituloHeader: `✅ Evento Removido do Agendamento #${atualizado.id} (Aviso mantido)`,
+        }),
+      ],
+      components: montarBotoesItemAgendado(atualizado),
     });
     return true;
   }
